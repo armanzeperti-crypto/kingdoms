@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'ir.persianempire.shahanshah',
-  appName: 'شاهنشاه ۱.۱',
+  appName: 'شاهنشاه ۱.۲',
   webDir: 'dist',
   android: {
     allowMixedContent: false,

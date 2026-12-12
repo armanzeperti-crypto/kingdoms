@@ -1116,7 +1116,7 @@ export default function App() {
                 <Settings className="w-5 h-5" />
                 تنظیمات بازی و گرافیک
                 <span className="px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-400/60 text-[10px] font-black text-emerald-300">
-                  v1.1
+                  v1.2
                 </span>
               </h3>
               <button
