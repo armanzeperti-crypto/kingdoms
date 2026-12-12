@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -16,6 +17,7 @@ import {
   Moon,
   Scale,
   ScrollText,
+  Settings,
   ShieldAlert,
   Sparkles,
   Sun,
@@ -24,6 +26,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BuildingId,
@@ -90,7 +93,7 @@ import {
   watchTapsellRewardedAd,
 } from './services/androidBridge';
 import { soundEngine } from './services/soundEngine';
-import { CastleView } from './components/CastleView';
+import { CastleView, GraphicsQuality } from './components/CastleView';
 import { BarracksModal } from './components/BarracksModal';
 import { AcademyModal } from './components/AcademyModal';
 import { MarketModal } from './components/MarketModal';
@@ -114,6 +117,21 @@ type InteriorScreen =
   | 'quests'
   | 'leaderboard';
 
+const GRAPHICS_QUALITY_STORAGE_KEY = 'shahanshah_graphics_quality_v1';
+
+function getInitialGraphicsQuality(): GraphicsQuality {
+  try {
+    const saved = localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY);
+    if (saved === 'high' || saved === 'eco') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  const isAndroidOrMobile =
+    Capacitor.isNativePlatform() ||
+    (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
+  return isAndroidOrMobile ? 'eco' : 'high';
+}
+
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadGameState(Date.now(), 0));
   const [activeScreen, setActiveScreen] = useState<InteriorScreen>(null);
@@ -123,6 +141,8 @@ export default function App() {
   const [activeBattleReport, setActiveBattleReport] = useState<BattleReport | null>(null);
   const [showRaidModal, setShowRaidModal] = useState(false);
   const [showBuilderModal, setShowBuilderModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => getInitialGraphicsQuality());
   const [showTutorialOverlay, setShowTutorialOverlay] = useState<boolean>(true);
   const [busyPayment, setBusyPayment] = useState(false);
   const [offlineBannerSec, setOfflineBannerSec] = useState<number>(0);
@@ -459,6 +479,22 @@ export default function App() {
     showToast(`سطح تجربه سردار به ${(newLevel || 1).toLocaleString('fa-IR')} ارتقا یافت! (+۲٪ قدرت تخصصی)`, 'gold');
   };
 
+  const handleSelectGraphicsQuality = (quality: GraphicsQuality) => {
+    setGraphicsQuality(quality);
+    try {
+      localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, quality);
+    } catch {
+      // ignore storage errors
+    }
+    soundEngine.playSfx('ui_click');
+    showToast(
+      quality === 'eco'
+        ? 'حالت گرافیک اقتصادی فعال شد (pixelRatio=1، بدون سایه داینامیک — حداکثر روانی در اندروید).'
+        : 'حالت گرافیک بالا فعال شد (سایه‌های 1024px و بازتاب محیطی فعال).',
+      'success'
+    );
+  };
+
   const handlePerformPrestige = () => {
     const { nextState, error } = performPrestige(state);
     if (error) {
@@ -657,6 +693,19 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => {
+              soundEngine.playSfx('ui_click');
+              setShowSettingsModal(true);
+            }}
+            className="p-2 rounded-lg bg-obsidian-900 border border-gold-500/35 text-gold-300 hover:border-gold-300"
+            title="تنظیمات بازی و کیفیت گرافیک"
+            aria-label="تنظیمات بازی"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => soundEngine.toggleMute()}
             className={`p-2 rounded-lg border transition-colors ${
               audioMuted
@@ -673,7 +722,12 @@ export default function App() {
 
       {/* ===== MAIN FULL-BLEED FREE-PAN LIVING VILLAGE STAGE ===== */}
       <div className="relative flex-1 overflow-hidden">
-        <CastleView state={state} onSelectBuilding={handleSelectVillageBuilding} onInspectRaid={() => setShowRaidModal(true)} />
+        <CastleView
+          state={state}
+          graphicsQuality={graphicsQuality}
+          onSelectBuilding={handleSelectVillageBuilding}
+          onInspectRaid={() => setShowRaidModal(true)}
+        />
 
         {/* FLOATING ACTIVE MAIN QUEST TRACKER (TOP-LEFT OF VILLAGE VIEW) */}
         {activeQuest.chapter && (
@@ -982,6 +1036,97 @@ export default function App() {
           )}
         </AnimatePresence>
       </div>
+
+      {/* GAME SETTINGS MODAL (GRAPHICS QUALITY: HIGH / ECO + AUDIO) */}
+      {showSettingsModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowSettingsModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md persian-panel rounded-2xl p-4 space-y-4 border-gold-400/65"
+          >
+            <div className="flex items-center justify-between border-b border-gold-500/20 pb-2.5">
+              <h3 className="text-base font-black text-gold-300 flex items-center gap-2">
+                <Settings className="w-5 h-5" />
+                تنظیمات بازی و گرافیک
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="p-1 rounded-lg bg-obsidian-800 text-parchment hover:text-ivory"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold text-ivory flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-amber-300" />
+                  کیفیت گرافیک سه‌بعدی (Three.js)
+                </span>
+                <span className="text-[10px] font-bold text-gold-300">
+                  {graphicsQuality === 'eco' ? 'اقتصادی (روان)' : 'بالا (جزئیات کامل)'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectGraphicsQuality('eco')}
+                  className={`rounded-xl p-3 border text-right transition-all ${
+                    graphicsQuality === 'eco'
+                      ? 'bg-emerald-950/55 border-emerald-400 text-emerald-100 shadow-lg'
+                      : 'bg-obsidian-950/80 border-slate-700/70 text-parchment hover:border-gold-500/40'
+                  }`}
+                >
+                  <div className="text-xs font-black flex items-center justify-between">
+                    <span>اقتصادی (پیشنهادی موبایل)</span>
+                    {graphicsQuality === 'eco' && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                  </div>
+                  <p className="text-[10px] mt-1 leading-relaxed opacity-85">
+                    قفل Pixel Ratio روی ۱ و خاموش کردن سایه‌های داینامیک برای اجرای کاملاً روان بدون لگ و مصرف باتری کمتر در اندروید.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectGraphicsQuality('high')}
+                  className={`rounded-xl p-3 border text-right transition-all ${
+                    graphicsQuality === 'high'
+                      ? 'bg-amber-950/50 border-gold-400 text-gold-100 shadow-lg'
+                      : 'bg-obsidian-950/80 border-slate-700/70 text-parchment hover:border-gold-500/40'
+                  }`}
+                >
+                  <div className="text-xs font-black flex items-center justify-between">
+                    <span>بالا (High)</span>
+                    {graphicsQuality === 'high' && <CheckCircle2 className="w-4 h-4 text-gold-300" />}
+                  </div>
+                  <p className="text-[10px] mt-1 leading-relaxed opacity-85">
+                    Pixel Ratio تا ۱.۵، سایه‌های سبک `1024px` (PCF)، بازتاب محیطی گنبدها و نور مشعل‌های شبانه.
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl bg-obsidian-950/85 border border-slate-800 px-3 py-2.5">
+              <div className="text-xs font-bold text-ivory">موسیقی عصر و افکت‌های صوتی</div>
+              <button
+                type="button"
+                onClick={() => soundEngine.toggleMute()}
+                className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 border ${
+                  audioMuted
+                    ? 'bg-obsidian-900 border-slate-700 text-slate-300'
+                    : 'bg-gold-500/20 border-gold-400/60 text-gold-300'
+                }`}
+              >
+                {audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{audioMuted ? 'قطع است' : 'فعال است'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SECOND BUILDER MODAL */}
       {showBuilderModal && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { Capacitor } from '@capacitor/core';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -45,8 +46,11 @@ import {
 } from '../three/livingHumans3D';
 import { BUILDING_SLOTS_3D } from '../three/worldLayout3D';
 
+export type GraphicsQuality = 'high' | 'eco';
+
 interface CastleViewProps {
   state: GameState;
+  graphicsQuality: GraphicsQuality;
   onSelectBuilding: (id: BuildingId) => void;
   onInspectRaid: () => void;
 }
@@ -82,6 +86,7 @@ const SEASON_DAY_SKY: Record<
 
 export const CastleView: React.FC<CastleViewProps> = ({
   state,
+  graphicsQuality,
   onSelectBuilding,
   onInspectRaid,
 }) => {
@@ -149,36 +154,45 @@ export const CastleView: React.FC<CastleViewProps> = ({
     zoomByFactor: (_factor: number) => {},
   });
 
-  // Scene dynamic handles ref so Era / BuildQueue / Commander changes sync seamlessly into the live 3D scene
+  // Scene dynamic handles ref so Era / BuildQueue / Commander / GraphicsQuality changes sync seamlessly
   const sceneApiRef = useRef<{
     rebuildBuildings: (era: EraId, citadelLv: number) => void;
     syncScaffolding: (buildingIds: BuildingId[]) => void;
     syncPopulation: (era: EraId, hasAtk: boolean, hasDef: boolean) => void;
+    applyGraphicsQuality: (quality: GraphicsQuality) => void;
   } | null>(null);
+
+  const graphicsQualityRef = useRef<GraphicsQuality>(graphicsQuality);
+  graphicsQualityRef.current = graphicsQuality;
 
   // Mount Three.js WebGL Engine once
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const width = Math.max(1, container.clientWidth);
-    const height = Math.max(1, container.clientHeight);
+    const isMobileDevice =
+      Capacitor.isNativePlatform() ||
+      (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
+    const initialQuality = graphicsQualityRef.current;
+
+    let viewportW = Math.max(1, container.clientWidth);
+    let viewportH = Math.max(1, container.clientHeight);
 
     const scene = new THREE.Scene();
     const initialSky = new THREE.Color(SEASON_DAY_SKY.spring.sky);
     scene.background = initialSky.clone();
     scene.fog = new THREE.FogExp2(initialSky.getHex(), 0.0044);
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 1, 380);
+    const camera = new THREE.PerspectiveCamera(40, viewportW / viewportH, 1, 360);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isMobileDevice && initialQuality === 'high',
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(initialQuality === 'eco' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(viewportW, viewportH);
+    renderer.shadowMap.enabled = initialQuality === 'high';
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     renderer.domElement.style.display = 'block';
@@ -186,29 +200,28 @@ export const CastleView: React.FC<CastleViewProps> = ({
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
 
-    // ===== REALISTIC PBR SKY ENVIRONMENT MAP (PMREM IBL REFLECTIONS) =====
+    // ===== REALISTIC PBR SKY ENVIRONMENT MAP (ENABLED IN HIGH MODE, SKIPPED IN ECO MODE FOR ZERO LAG) =====
     const skyEnv = createSkyEnvironmentMap(renderer);
-    scene.environment = skyEnv.texture;
+    scene.environment = initialQuality === 'high' ? skyEnv.texture : null;
     scene.environmentIntensity = 0.88;
 
-    // ===== CINEMATIC SOLAR & LUNAR LIGHTING + HIGH-RES PCF SOFT SHADOWS + HEMISPHERE BOUNCE =====
-    const hemiLight = new THREE.HemisphereLight(0xf6ecd8, 0x4c5d36, 0.72);
+    // ===== CINEMATIC SOLAR & LUNAR LIGHTING + MOBILE-TUNED 1024x1024 PCF SHADOWS + HEMISPHERE BOUNCE =====
+    const hemiLight = new THREE.HemisphereLight(0xf6ecd8, 0x4c5d36, 0.78);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfff0cc, 2.15);
     sunLight.position.set(-55, 78, 45);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
-    sunLight.shadow.radius = 2.8;
-    sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 230;
-    sunLight.shadow.camera.left = -84;
-    sunLight.shadow.camera.right = 84;
-    sunLight.shadow.camera.top = 74;
-    sunLight.shadow.camera.bottom = -74;
-    sunLight.shadow.bias = -0.0003;
-    sunLight.shadow.normalBias = 0.035;
+    sunLight.castShadow = initialQuality === 'high';
+    sunLight.shadow.mapSize.width = 1024;
+    sunLight.shadow.mapSize.height = 1024;
+    sunLight.shadow.camera.near = 12;
+    sunLight.shadow.camera.far = 220;
+    sunLight.shadow.camera.left = -74;
+    sunLight.shadow.camera.right = 74;
+    sunLight.shadow.camera.top = 66;
+    sunLight.shadow.camera.bottom = -66;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.04;
     scene.add(sunLight);
 
     // Dedicated silver-blue Moonlight so Sunset->Night->Sunrise transitions smoothly with ZERO shadow snap!
@@ -216,12 +229,12 @@ export const CastleView: React.FC<CastleViewProps> = ({
     moonLight.position.set(52, 64, -36);
     scene.add(moonLight);
 
-    // Subtle cool sky rim fill light from opposite horizon for crisp Age of Empires Mobile depth
+    // Subtle cool sky rim fill light from opposite horizon for crisp depth
     const fillLight = new THREE.DirectionalLight(0x9ec5e8, 0.34);
     fillLight.position.set(60, 35, -50);
     scene.add(fillLight);
 
-    // ===== BUILD PBR TEXTURES & 3D PERSIAN HIGHLAND VALLEY =====
+    // ===== BUILD CACHED 256px PBR TEXTURES & 3D PERSIAN HIGHLAND VALLEY =====
     const textures = createWorldTextures();
     const env = createWorldEnvironment3D(state.era, textures);
     scene.add(env.root);
@@ -235,9 +248,28 @@ export const CastleView: React.FC<CastleViewProps> = ({
     let builtBuildings: Partial<Record<BuildingId, BuiltBuilding3D>> = {};
     let buildingPropsAnim: AnimatedProp3D[] = [];
     let buildingTorches: TorchNode3D[] = [];
+    let cachedAllTorches: TorchNode3D[] = [...env.torches];
     let activeHumans: AnimatedHuman3D[] = [];
     let builderHumans: AnimatedHuman3D[] = [];
     let currentHovered: BuildingId | null = null;
+
+    const applyGraphicsQuality = (quality: GraphicsQuality) => {
+      const isHigh = quality === 'high';
+      renderer.setPixelRatio(isHigh ? Math.min(window.devicePixelRatio || 1, 1.5) : 1);
+      renderer.setSize(viewportW, viewportH, false);
+      renderer.shadowMap.enabled = isHigh;
+      sunLight.castShadow = isHigh;
+      renderer.shadowMap.needsUpdate = true;
+      scene.environment = isHigh ? skyEnv.texture : null;
+      // Keep torch flames & halos visible in both modes; toggle dynamic PointLights only in High mode
+      for (let i = 0; i < cachedAllTorches.length; i++) {
+        const l = cachedAllTorches[i].light;
+        if (l) {
+          l.visible = isHigh;
+          if (!isHigh) l.intensity = 0;
+        }
+      }
+    };
 
     const rebuildBuildings = (era: EraId, citadelLv: number) => {
       env.rebuildWallsForEra(era);
@@ -259,6 +291,8 @@ export const CastleView: React.FC<CastleViewProps> = ({
         buildingPropsAnim.push(...built.animatedProps);
         buildingTorches.push(...built.torches);
       }
+      cachedAllTorches = [...env.torches, ...buildingTorches];
+      applyGraphicsQuality(graphicsQualityRef.current);
     };
 
     const syncScaffolding = (buildingIds: BuildingId[]) => {
@@ -296,13 +330,15 @@ export const CastleView: React.FC<CastleViewProps> = ({
     rebuildBuildings(state.era, state.buildings.citadel);
     syncScaffolding(state.buildQueues.map((q) => q.buildingId));
     syncPopulation(state.era, Boolean(state.attackCommanderId), Boolean(state.defenseCommanderId));
-    sceneApiRef.current = { rebuildBuildings, syncScaffolding, syncPopulation };
+    sceneApiRef.current = { rebuildBuildings, syncScaffolding, syncPopulation, applyGraphicsQuality };
 
-    // ===== RISE OF KINGDOMS CAMERA MATH + DYNAMIC TILT + GROUND RAYCAST PAN =====
+    // ===== RISE OF KINGDOMS CAMERA MATH + ZERO-GC REUSABLE VECTORS & COLORS =====
     const raycaster = new THREE.Raycaster();
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const tmpVec = new THREE.Vector3();
     const projVec = new THREE.Vector3();
+    const ndcVec = new THREE.Vector2();
+    const groundHitVec = new THREE.Vector3();
 
     const clampTarget = (x: number, z: number) => ({
       x: Math.max(-62, Math.min(62, x)),
@@ -331,16 +367,16 @@ export const CastleView: React.FC<CastleViewProps> = ({
 
     const clientToNDC = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      return new THREE.Vector2(
+      ndcVec.set(
         ((clientX - rect.left) / rect.width) * 2 - 1,
         -((clientY - rect.top) / rect.height) * 2 + 1
       );
+      return ndcVec;
     };
 
     const raycastGround = (clientX: number, clientY: number): THREE.Vector3 | null => {
       raycaster.setFromCamera(clientToNDC(clientX, clientY), camera);
-      const hit = new THREE.Vector3();
-      return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
+      return raycaster.ray.intersectPlane(groundPlane, groundHitVec) ? groundHitVec : null;
     };
 
     const raycastBuilding = (clientX: number, clientY: number): BuildingId | null => {
@@ -511,26 +547,42 @@ export const CastleView: React.FC<CastleViewProps> = ({
     window.addEventListener('pointercancel', onPointerUp);
 
     const onResize = () => {
-      const nw = Math.max(1, container.clientWidth);
-      const nh = Math.max(1, container.clientHeight);
-      camera.aspect = nw / nh;
+      viewportW = Math.max(1, container.clientWidth);
+      viewportH = Math.max(1, container.clientHeight);
+      camera.aspect = viewportW / viewportH;
       camera.updateProjectionMatrix();
-      renderer.setSize(nw, nh);
+      renderer.setSize(viewportW, viewportH);
     };
     window.addEventListener('resize', onResize);
 
-    // ===== 60 FPS REAL-TIME 3D ANIMATION LOOP =====
+    // ===== ZERO-ALLOCATION PREALLOCATED COLORS & THROTTLE TIMERS FOR SILKY MOBILE FPS =====
     const clock = new THREE.Clock();
     const targetSkyColor = new THREE.Color();
     const targetSunColor = new THREE.Color();
+    const cDaySky = new THREE.Color();
+    const cTwilightSky = new THREE.Color(0xc97b4c);
+    const cNightSky = new THREE.Color(0x0a1428);
+    const cDaySun = new THREE.Color();
+    const cTwilightSun = new THREE.Color(0xff9642);
+    const cHemiGround = new THREE.Color();
+    const cTerrainTint = new THREE.Color();
+    const terrainMat = env.terrainMesh.material as THREE.MeshStandardMaterial;
+
+    let envUpdateAccum = 1; // Update immediately on frame 1, then throttle to ~10 Hz
+    let torchUpdateAccum = 1; // Update torches at ~20 Hz (indistinguishable flicker, half CPU cost)
+    let latestNightFactor = envMoodRef.current.nightFactor;
     let rafId = 0;
 
     const animate = () => {
       rafId = window.requestAnimationFrame(animate);
+      if (typeof document !== 'undefined' && document.hidden) {
+        clock.getDelta();
+        return;
+      }
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
 
-      // 1. Silky damped Rise of Kingdoms camera interpolation
+      // 1. Silky damped camera interpolation
       const lerpAlpha = 1 - Math.exp(-dt * 9.5);
       const ctrl = camCtrlRef.current;
       ctrl.curX += (ctrl.targetX - ctrl.curX) * lerpAlpha;
@@ -538,129 +590,138 @@ export const CastleView: React.FC<CastleViewProps> = ({
       ctrl.curDist += (ctrl.targetDist - ctrl.curDist) * lerpAlpha;
       updateCameraTransform(ctrl.curX, ctrl.curZ, ctrl.curDist);
 
-      // 2. Continuous 60fps Smooth 11-Minute Day/Night Solar Arc, Shadow Sweeping, Twilight & City Torches!
-      const mood = envMoodRef.current;
-      const dayPalette = SEASON_DAY_SKY[mood.season];
+      // 2. Throttled (~10 Hz) Zero-GC 11-Minute Day/Night Solar Arc, Sky, Twilight & Seasonal Tint
+      envUpdateAccum += dt;
+      if (envUpdateAccum >= 0.1) {
+        const envDt = envUpdateAccum;
+        envUpdateAccum = 0;
 
-      // Sub-second continuous interpolation between 1-second authoritative ticks
-      const subSec = Math.min(1.0, Math.max(0, (performance.now() - mood.syncedAtMs) / 1000));
-      const totalCycle = mood.dayDurationSec + mood.nightDurationSec;
-      const liveCyclePos = (mood.cyclePos + subSec) % Math.max(1, totalCycle);
-      const isLiveDay = liveCyclePos < mood.dayDurationSec;
+        const mood = envMoodRef.current;
+        const dayPalette = SEASON_DAY_SKY[mood.season];
 
-      const blendWindow = 42;
-      let nf = isLiveDay ? 0 : 1;
-      if (isLiveDay) {
-        if (liveCyclePos < blendWindow) nf = 0.5 * (1 - liveCyclePos / blendWindow);
-        else if (liveCyclePos > mood.dayDurationSec - blendWindow) {
-          nf = 0.5 * (1 - (mood.dayDurationSec - liveCyclePos) / blendWindow);
+        const subSec = Math.min(1.0, Math.max(0, (performance.now() - mood.syncedAtMs) / 1000));
+        const totalCycle = mood.dayDurationSec + mood.nightDurationSec;
+        const liveCyclePos = (mood.cyclePos + subSec) % Math.max(1, totalCycle);
+        const isLiveDay = liveCyclePos < mood.dayDurationSec;
+
+        const blendWindow = 42;
+        let nf = isLiveDay ? 0 : 1;
+        if (isLiveDay) {
+          if (liveCyclePos < blendWindow) nf = 0.5 * (1 - liveCyclePos / blendWindow);
+          else if (liveCyclePos > mood.dayDurationSec - blendWindow) {
+            nf = 0.5 * (1 - (mood.dayDurationSec - liveCyclePos) / blendWindow);
+          }
+        } else {
+          const intoNight = liveCyclePos - mood.dayDurationSec;
+          if (intoNight < blendWindow) nf = 0.5 + 0.5 * (intoNight / blendWindow);
+          else if (intoNight > mood.nightDurationSec - blendWindow) {
+            nf = 0.5 + 0.5 * ((mood.nightDurationSec - intoNight) / blendWindow);
+          }
         }
-      } else {
-        const intoNight = liveCyclePos - mood.dayDurationSec;
-        if (intoNight < blendWindow) nf = 0.5 + 0.5 * (intoNight / blendWindow);
-        else if (intoNight > mood.nightDurationSec - blendWindow) {
-          nf = 0.5 + 0.5 * ((mood.nightDurationSec - intoNight) / blendWindow);
-        }
-      }
-      const tw = Math.max(0, 1 - Math.abs(nf - 0.5) * 2.4);
+        latestNightFactor = nf;
+        const tw = Math.max(0, 1 - Math.abs(nf - 0.5) * 2.4);
 
-      // Sun smoothly arcs East -> High Noon -> West during Day; fades to 0 at night so shadow never whips!
-      const dayProgress = isLiveDay
-        ? THREE.MathUtils.clamp(liveCyclePos / Math.max(1, mood.dayDurationSec), 0, 1)
-        : liveCyclePos > mood.dayDurationSec + mood.nightDurationSec * 0.5
+        const dayProgress = isLiveDay
+          ? THREE.MathUtils.clamp(liveCyclePos / Math.max(1, mood.dayDurationSec), 0, 1)
+          : liveCyclePos > mood.dayDurationSec + mood.nightDurationSec * 0.5
+            ? 0
+            : 1;
+        const sunAngle = dayProgress * Math.PI;
+        const sunX = -Math.cos(sunAngle) * 82;
+        const sunY = Math.max(16, 18 + Math.sin(sunAngle) * 70);
+        const sunZ = 44 - Math.sin(sunAngle) * 16;
+        if (isLiveDay || nf < 0.85) {
+          sunLight.position.lerp(tmpVec.set(sunX, sunY, sunZ), Math.min(1, envDt * 3));
+        } else {
+          sunLight.position.set(-82, 18, 44);
+        }
+
+        const nightProgress = isLiveDay
           ? 0
-          : 1;
-      const sunAngle = dayProgress * Math.PI;
-      const sunX = -Math.cos(sunAngle) * 82;
-      const sunY = Math.max(16, 18 + Math.sin(sunAngle) * 70);
-      const sunZ = 44 - Math.sin(sunAngle) * 16;
-      if (isLiveDay || nf < 0.85) {
-        sunLight.position.lerp(tmpVec.set(sunX, sunY, sunZ), Math.min(1, dt * 3));
-      } else {
-        // Quietly reset sun back to eastern horizon while sun intensity is zero in deep night
-        sunLight.position.set(-82, 18, 44);
-      }
+          : THREE.MathUtils.clamp((liveCyclePos - mood.dayDurationSec) / Math.max(1, mood.nightDurationSec), 0, 1);
+        const moonAngle = nightProgress * Math.PI;
+        moonLight.position.set(
+          Math.cos(moonAngle) * 68,
+          Math.max(26, 30 + Math.sin(moonAngle) * 44),
+          -38 + Math.sin(moonAngle) * 14
+        );
 
-      // Moonlight gently arcs across the night sky
-      const nightProgress = isLiveDay
-        ? 0
-        : THREE.MathUtils.clamp((liveCyclePos - mood.dayDurationSec) / Math.max(1, mood.nightDurationSec), 0, 1);
-      const moonAngle = nightProgress * Math.PI;
-      moonLight.position.set(
-        Math.cos(moonAngle) * 68,
-        Math.max(26, 30 + Math.sin(moonAngle) * 44),
-        -38 + Math.sin(moonAngle) * 14
-      );
+        // Reuse preallocated Color instances (ZERO garbage collection!)
+        cDaySky.setHex(dayPalette.sky);
+        targetSkyColor.copy(cDaySky).lerp(cNightSky, nf).lerp(cTwilightSky, tw * 0.55);
 
-      // Smooth sky, fog, sun, moon & IBL environment intensity interpolation
-      const cDaySky = new THREE.Color(dayPalette.sky);
-      const cTwilightSky = new THREE.Color(0xc97b4c);
-      const cNightSky = new THREE.Color(0x0a1428);
-      targetSkyColor.copy(cDaySky).lerp(cNightSky, nf).lerp(cTwilightSky, tw * 0.55);
+        cDaySun.setHex(dayPalette.sun);
+        targetSunColor.copy(cDaySun).lerp(cTwilightSun, tw * 0.78);
 
-      const cDaySun = new THREE.Color(dayPalette.sun);
-      const cTwilightSun = new THREE.Color(0xff9642);
-      targetSunColor.copy(cDaySun).lerp(cTwilightSun, tw * 0.78);
+        const dayVisibility = THREE.MathUtils.clamp(1 - nf * 1.45, 0, 1);
+        const wantSunInt = dayPalette.sunIntensity * dayVisibility * (1 - tw * 0.12);
+        const wantMoonInt = THREE.MathUtils.clamp((nf - 0.35) / 0.65, 0, 1) * 0.78;
+        const wantHemiInt = THREE.MathUtils.lerp(0.8, 0.32, nf);
+        const wantEnvInt = THREE.MathUtils.lerp(0.92, 0.24, nf);
 
-      const dayVisibility = THREE.MathUtils.clamp(1 - nf * 1.45, 0, 1);
-      const wantSunInt = dayPalette.sunIntensity * dayVisibility * (1 - tw * 0.12);
-      const wantMoonInt = THREE.MathUtils.clamp((nf - 0.35) / 0.65, 0, 1) * 0.78;
-      const wantHemiInt = THREE.MathUtils.lerp(0.76, 0.28, nf);
-      const wantEnvInt = THREE.MathUtils.lerp(0.92, 0.24, nf);
-
-      sunLight.intensity += (wantSunInt - sunLight.intensity) * Math.min(1, dt * 3.5);
-      moonLight.intensity += (wantMoonInt - moonLight.intensity) * Math.min(1, dt * 3.5);
-      hemiLight.intensity += (wantHemiInt - hemiLight.intensity) * Math.min(1, dt * 3.5);
-      scene.environmentIntensity += (wantEnvInt - scene.environmentIntensity) * Math.min(1, dt * 3.0);
-      hemiLight.groundColor.lerp(new THREE.Color(nf > 0.5 ? 0x162033 : dayPalette.hemiGround), Math.min(1, dt * 2.5));
-
-      // Subtle seasonal terrain tinting (Spring lush -> Summer golden -> Autumn ochre -> Winter frosted)
-      const terrainMat = env.terrainMesh.material as THREE.MeshStandardMaterial;
-      terrainMat.color.lerp(new THREE.Color(dayPalette.terrainTint), Math.min(1, dt * 1.8));
-
-      (scene.background as THREE.Color).lerp(targetSkyColor, Math.min(1, dt * 3.5));
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.lerp(targetSkyColor, Math.min(1, dt * 3.5));
-      }
-      sunLight.color.lerp(targetSunColor, Math.min(1, dt * 3.5));
-
-      // Smoothly ramp up all 3D City Torches, Fire Halos & Warm PointLights as dusk falls!
-      const allTorches = [...env.torches, ...buildingTorches];
-      const torchWarmth = THREE.MathUtils.clamp((nf - 0.12) / 0.68, 0, 1);
-      for (const t of allTorches) {
-        const flick = 0.86 + Math.sin(elapsed * 11.0 + t.phase) * 0.15 + Math.cos(elapsed * 17.0 + t.phase) * 0.08;
-        const scaleBoost = THREE.MathUtils.lerp(0.72, 1.32, torchWarmth);
-        t.flame.scale.set(scaleBoost * (0.9 + flick * 0.12), scaleBoost * flick, scaleBoost * (0.9 + flick * 0.12));
-        if (t.halo) {
-          const hMat = t.halo.material as THREE.MeshBasicMaterial;
-          hMat.opacity = THREE.MathUtils.lerp(0.06, 0.48, torchWarmth) * flick;
-          const hs = THREE.MathUtils.lerp(0.65, 1.45, torchWarmth) * (0.94 + flick * 0.08);
-          t.halo.scale.setScalar(hs);
+        const smooth = Math.min(1, envDt * 3.5);
+        sunLight.intensity += (wantSunInt - sunLight.intensity) * smooth;
+        moonLight.intensity += (wantMoonInt - moonLight.intensity) * smooth;
+        hemiLight.intensity += (wantHemiInt - hemiLight.intensity) * smooth;
+        if (scene.environment) {
+          scene.environmentIntensity += (wantEnvInt - scene.environmentIntensity) * Math.min(1, envDt * 3.0);
         }
-        if (t.light) {
-          t.light.intensity = torchWarmth * 24 * flick;
+        cHemiGround.setHex(nf > 0.5 ? 0x162033 : dayPalette.hemiGround);
+        hemiLight.groundColor.lerp(cHemiGround, Math.min(1, envDt * 2.5));
+
+        cTerrainTint.setHex(dayPalette.terrainTint);
+        terrainMat.color.lerp(cTerrainTint, Math.min(1, envDt * 1.8));
+
+        (scene.background as THREE.Color).lerp(targetSkyColor, smooth);
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.lerp(targetSkyColor, smooth);
+        }
+        sunLight.color.lerp(targetSunColor, smooth);
+      }
+
+      // Throttled (~20 Hz) City Torch Flicker & Fire Halos (zero array allocation!)
+      torchUpdateAccum += dt;
+      if (torchUpdateAccum >= 0.05) {
+        torchUpdateAccum = 0;
+        const torchWarmth = THREE.MathUtils.clamp((latestNightFactor - 0.12) / 0.68, 0, 1);
+        const isHigh = graphicsQualityRef.current === 'high';
+        for (let i = 0; i < cachedAllTorches.length; i++) {
+          const t = cachedAllTorches[i];
+          const flick = 0.86 + Math.sin(elapsed * 11.0 + t.phase) * 0.15 + Math.cos(elapsed * 17.0 + t.phase) * 0.08;
+          const scaleBoost = THREE.MathUtils.lerp(0.72, 1.32, torchWarmth);
+          t.flame.scale.set(scaleBoost * (0.9 + flick * 0.12), scaleBoost * flick, scaleBoost * (0.9 + flick * 0.12));
+          if (t.halo) {
+            const hMat = t.halo.material as THREE.MeshBasicMaterial;
+            hMat.opacity = THREE.MathUtils.lerp(0.06, 0.48, torchWarmth) * flick;
+            t.halo.scale.setScalar(THREE.MathUtils.lerp(0.65, 1.45, torchWarmth) * (0.94 + flick * 0.08));
+          }
+          if (t.light && isHigh) {
+            t.light.intensity = torchWarmth * 22 * flick;
+          }
         }
       }
 
-      // 3. Animate Flowing Turquoise River Water + True NormalMap Specular Ripples + Drifting 3D Clouds
+      // 3. Animate Flowing Turquoise River Water + Drifting 3D Clouds
       textures.water.map.offset.x = (elapsed * 0.05) % 1;
       if (textures.water.normalMap) {
         textures.water.normalMap.offset.x = (elapsed * 0.078) % 1;
         textures.water.normalMap.offset.y = (elapsed * 0.024) % 1;
       }
-      textures.water.roughnessMap.offset.x = (elapsed * 0.062) % 1;
-      for (const c of env.clouds) {
+      for (let i = 0; i < env.clouds.length; i++) {
+        const c = env.clouds[i];
         c.mesh.position.x += c.speed * dt;
         if (c.mesh.position.x > c.maxX) c.mesh.position.x = c.minX;
       }
 
       // 4. Animate Building Props (Spinning Astrolabe, Windmills, Waterwheels) + Hover Ring
-      for (const prop of buildingPropsAnim) {
+      for (let i = 0; i < buildingPropsAnim.length; i++) {
+        const prop = buildingPropsAnim[i];
         if (prop.kind === 'spinY') prop.mesh.rotation.y += prop.speed * dt;
         else if (prop.kind === 'spinZ') prop.mesh.rotation.z += prop.speed * dt;
         else if (prop.kind === 'spinX') prop.mesh.rotation.x += prop.speed * dt;
       }
-      for (const id of ALL_SLOTS) {
+      for (let i = 0; i < ALL_SLOTS.length; i++) {
+        const id = ALL_SLOTS[i];
         const b = builtBuildings[id];
         if (!b) continue;
         const mat = b.selectionRing.material as THREE.MeshBasicMaterial;
@@ -671,25 +732,24 @@ export const CastleView: React.FC<CastleViewProps> = ({
         }
       }
 
-      // 5. Animate 3D Living Humans (King, Commanders, Soldiers, Merchants, Farmers, Miners & Builders)
-      updateAnimatedHumans3D(activeHumans, dt, elapsed);
-      updateAnimatedHumans3D(builderHumans, dt, elapsed);
+      // 5. Animate 3D Living Humans with distance-based LOD throttling
+      updateAnimatedHumans3D(activeHumans, dt, elapsed, ctrl.curX, ctrl.curZ);
+      updateAnimatedHumans3D(builderHumans, dt, elapsed, ctrl.curX, ctrl.curZ);
 
       // 6. Render WebGL Frame
       renderer.render(scene, camera);
 
-      // 7. Project 3D World Coordinates -> 2D Screen Positions for Crisp Zero-Lag Floating Persian Labels & Badges!
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
-      for (const id of ALL_SLOTS) {
+      // 7. Project 3D World Coordinates -> 2D Screen Positions (using cached viewportW / viewportH — zero DOM reflow!)
+      for (let i = 0; i < ALL_SLOTS.length; i++) {
+        const id = ALL_SLOTS[i];
         const slot = BUILDING_SLOTS_3D[id];
         const labelEl = labelRefs.current[id];
         if (labelEl) {
           projVec.set(slot.x, 0.4, slot.z + slot.footprintRadius * 0.72).project(camera);
           const visible = projVec.z < 1 && projVec.x > -1.15 && projVec.x < 1.15 && projVec.y > -1.15 && projVec.y < 1.15;
           if (visible) {
-            const sx = (projVec.x * 0.5 + 0.5) * cw;
-            const sy = (-projVec.y * 0.5 + 0.5) * ch;
+            const sx = (projVec.x * 0.5 + 0.5) * viewportW;
+            const sy = (-projVec.y * 0.5 + 0.5) * viewportH;
             labelEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -50%)`;
             labelEl.style.opacity = '1';
           } else {
@@ -702,8 +762,8 @@ export const CastleView: React.FC<CastleViewProps> = ({
           tmpVec.set(slot.x, slot.labelHeight * 0.82, slot.z).project(camera);
           const visible = tmpVec.z < 1 && tmpVec.x > -1.1 && tmpVec.x < 1.1 && tmpVec.y > -1.1 && tmpVec.y < 1.1;
           if (visible) {
-            const sx = (tmpVec.x * 0.5 + 0.5) * cw;
-            const sy = (-tmpVec.y * 0.5 + 0.5) * ch;
+            const sx = (tmpVec.x * 0.5 + 0.5) * viewportW;
+            const sy = (-tmpVec.y * 0.5 + 0.5) * viewportH;
             badgeEl.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
             badgeEl.style.opacity = '1';
           } else {
@@ -750,6 +810,11 @@ export const CastleView: React.FC<CastleViewProps> = ({
       Boolean(state.defenseCommanderId)
     );
   }, [state.era, state.attackCommanderId, state.defenseCommanderId]);
+
+  // Live toggle between High & Eco Graphics Quality (pixelRatio, dynamic shadows, IBL & torch lights)
+  useEffect(() => {
+    sceneApiRef.current?.applyGraphicsQuality(graphicsQuality);
+  }, [graphicsQuality]);
 
   const activeQueuesByBuilding = state.buildQueues.reduce((acc, q) => {
     acc[q.buildingId] = q;

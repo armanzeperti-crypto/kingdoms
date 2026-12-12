@@ -20,9 +20,13 @@ export interface AnimatedHuman3D {
   leftArm: THREE.Object3D;
   rightArm: THREE.Object3D;
   waypoints?: [number, number][];
+  /** Precomputed segment lengths & total polyline length (avoids per-frame array allocations!) */
+  segLens?: number[];
+  totalLen?: number;
   speed: number;
   progress: number;
   role: Human3DRole;
+  accumDt: number;
 }
 
 const ROLE_STYLES: Record<
@@ -41,93 +45,111 @@ const ROLE_STYLES: Record<
   builder: { body: 0x925f28, hat: 0xbe9e56, scale: 1.02, tool: 'hammer' },
 };
 
+// Shared cached human materials so 15+ characters share a handful of WebGL materials!
+const SHARED_HUMAN_MATS = {
+  skin: new THREE.MeshStandardMaterial({ color: 0xcf9b74, roughness: 0.76, metalness: 0.02 }),
+  leg: new THREE.MeshStandardMaterial({ color: 0x35271c, roughness: 0.88 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x634022, roughness: 0.9 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xcad4de, metalness: 0.82, roughness: 0.24 }),
+  leather: new THREE.MeshStandardMaterial({ color: 0x4a2c16, roughness: 0.78, metalness: 0.08 }),
+};
+const roleMatCache = new Map<
+  Human3DRole,
+  { body: THREE.MeshStandardMaterial; hat: THREE.MeshStandardMaterial; cloak?: THREE.MeshStandardMaterial }
+>();
+
+function getRoleMats(role: Human3DRole) {
+  const hit = roleMatCache.get(role);
+  if (hit) return hit;
+  const st = ROLE_STYLES[role];
+  const isArmored = role === 'king' || role.startsWith('commander') || role === 'soldier';
+  const entry = {
+    body: new THREE.MeshStandardMaterial({
+      color: st.body,
+      roughness: isArmored ? 0.44 : 0.82,
+      metalness: role === 'king' ? 0.62 : isArmored ? 0.4 : 0.04,
+    }),
+    hat: new THREE.MeshStandardMaterial({
+      color: st.hat,
+      roughness: isArmored ? 0.3 : 0.72,
+      metalness: isArmored ? 0.72 : 0.06,
+    }),
+    cloak: st.cloak ? new THREE.MeshStandardMaterial({ color: st.cloak, roughness: 0.78 }) : undefined,
+  };
+  roleMatCache.set(role, entry);
+  return entry;
+}
+
 export function createArticulatedHuman3D(role: Human3DRole): AnimatedHuman3D {
   const st = ROLE_STYLES[role];
   const root = new THREE.Group();
   const s = st.scale;
 
   const isArmored = role === 'king' || role.startsWith('commander') || role === 'soldier';
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xcf9b74, roughness: 0.76, metalness: 0.02 });
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: st.body,
-    roughness: isArmored ? 0.42 : 0.82,
-    metalness: role === 'king' ? 0.65 : isArmored ? 0.42 : 0.04,
-  });
-  const hatMat = new THREE.MeshStandardMaterial({
-    color: st.hat,
-    roughness: isArmored ? 0.28 : 0.72,
-    metalness: isArmored ? 0.76 : 0.06,
-  });
-  const legMat = new THREE.MeshStandardMaterial({ color: 0x35271c, roughness: 0.88 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x634022, roughness: 0.9 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xcad4de, metalness: 0.86, roughness: 0.22 });
-  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x4a2c16, roughness: 0.78, metalness: 0.08 });
+  const rm = getRoleMats(role);
+  const skinMat = SHARED_HUMAN_MATS.skin;
+  const bodyMat = rm.body;
+  const hatMat = rm.hat;
+  const legMat = SHARED_HUMAN_MATS.leg;
+  const woodMat = SHARED_HUMAN_MATS.wood;
+  const steelMat = SHARED_HUMAN_MATS.steel;
+  const leatherMat = SHARED_HUMAN_MATS.leather;
 
-  // Articulated Left & Right Legs (pivoted at hip)
+  // Articulated Left & Right Legs (castShadow = false for smooth mobile GPU performance!)
   const leftLeg = new THREE.Group();
   leftLeg.position.set(-0.16 * s, 0.72 * s, 0);
-  const llMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * s, 0.09 * s, 0.72 * s, 7), legMat);
+  const llMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * s, 0.09 * s, 0.72 * s, 6), legMat);
   llMesh.position.y = -0.36 * s;
-  llMesh.castShadow = true;
   leftLeg.add(llMesh);
 
   const rightLeg = new THREE.Group();
   rightLeg.position.set(0.16 * s, 0.72 * s, 0);
-  const rlMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * s, 0.09 * s, 0.72 * s, 7), legMat);
+  const rlMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * s, 0.09 * s, 0.72 * s, 6), legMat);
   rlMesh.position.y = -0.36 * s;
-  rlMesh.castShadow = true;
   rightLeg.add(rlMesh);
   root.add(leftLeg, rightLeg);
 
   // Torso (Persian tunic / armored lamellar cuirass + leather belt)
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * s, 0.34 * s, 0.86 * s, 10), bodyMat);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * s, 0.34 * s, 0.86 * s, 8), bodyMat);
   torso.position.y = 1.12 * s;
-  torso.castShadow = true;
-  torso.receiveShadow = true;
   root.add(torso);
 
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * s, 0.33 * s, 0.12 * s, 10), leatherMat);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * s, 0.33 * s, 0.12 * s, 8), leatherMat);
   belt.position.y = 0.82 * s;
   root.add(belt);
 
-  // Armored shoulder pauldrons & round Persian shield for military/royal characters
+  // Armored shoulder pauldrons for military/royal characters
   if (isArmored) {
     for (const side of [-1, 1]) {
-      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.14 * s, 8, 6), hatMat);
+      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.14 * s, 6, 5), hatMat);
       pauldron.position.set(side * 0.32 * s, 1.48 * s, 0);
-      pauldron.castShadow = true;
       root.add(pauldron);
     }
   }
 
   // Flowing royal/commander cloak on back
-  if (st.cloak) {
-    const cloak = new THREE.Mesh(
-      new THREE.BoxGeometry(0.58 * s, 0.96 * s, 0.12 * s),
-      new THREE.MeshStandardMaterial({ color: st.cloak, roughness: 0.75 })
-    );
+  if (rm.cloak) {
+    const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.58 * s, 0.96 * s, 0.12 * s), rm.cloak);
     cloak.position.set(0, 1.02 * s, -0.26 * s);
     cloak.rotation.x = 0.16;
-    cloak.castShadow = true;
     root.add(cloak);
   }
 
   // Head + Historical Persian Crown / Helmet / Turban
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 10, 8), skinMat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24 * s, 8, 6), skinMat);
   head.position.y = 1.76 * s;
-  head.castShadow = true;
   root.add(head);
 
   if (role === 'king') {
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.26 * s, 0.23 * s, 0.26 * s, 8), hatMat);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.26 * s, 0.23 * s, 0.26 * s, 7), hatMat);
     crown.position.y = 2.02 * s;
     root.add(crown);
   } else if (role === 'soldier' || role.startsWith('commander') || role === 'archer_guard') {
-    const helm = new THREE.Mesh(new THREE.ConeGeometry(0.26 * s, 0.34 * s, 8), hatMat);
+    const helm = new THREE.Mesh(new THREE.ConeGeometry(0.26 * s, 0.34 * s, 7), hatMat);
     helm.position.y = 2.04 * s;
     root.add(helm);
   } else {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.25 * s, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), hatMat);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.25 * s, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.55), hatMat);
     cap.position.y = 1.84 * s;
     root.add(cap);
   }
@@ -135,44 +157,41 @@ export function createArticulatedHuman3D(role: Human3DRole): AnimatedHuman3D {
   // Articulated Left & Right Arms + Held Weapon/Tool
   const leftArm = new THREE.Group();
   leftArm.position.set(-0.34 * s, 1.44 * s, 0);
-  const laMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * s, 0.08 * s, 0.62 * s, 6), bodyMat);
+  const laMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * s, 0.08 * s, 0.62 * s, 5), bodyMat);
   laMesh.position.y = -0.3 * s;
-  laMesh.castShadow = true;
   leftArm.add(laMesh);
 
   const rightArm = new THREE.Group();
   rightArm.position.set(0.34 * s, 1.44 * s, 0);
-  const raMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * s, 0.08 * s, 0.62 * s, 6), bodyMat);
+  const raMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.09 * s, 0.08 * s, 0.62 * s, 5), bodyMat);
   raMesh.position.y = -0.3 * s;
-  raMesh.castShadow = true;
   rightArm.add(raMesh);
 
   if (st.tool === 'spear' || st.tool === 'staff') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.04 * s, 2.2 * s, 6), woodMat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.04 * s, 2.2 * s, 5), woodMat);
     shaft.position.set(0, -0.1 * s, 0.16 * s);
     rightArm.add(shaft);
     if (st.tool === 'spear') {
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09 * s, 0.34 * s, 6), steelMat);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09 * s, 0.34 * s, 5), steelMat);
       tip.position.set(0, 1.12 * s, 0.16 * s);
       rightArm.add(tip);
       // Persian round bronze-rimmed buckler shield on left arm
-      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.34 * s, 0.34 * s, 0.07 * s, 12), hatMat);
+      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.34 * s, 0.34 * s, 0.07 * s, 8), hatMat);
       shield.rotation.x = Math.PI / 2;
       shield.position.set(-0.08 * s, -0.22 * s, 0.24 * s);
-      shield.castShadow = true;
       leftArm.add(shield);
     } else {
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11 * s, 8, 8), hatMat);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11 * s, 6, 6), hatMat);
       orb.position.set(0, 1.05 * s, 0.16 * s);
       rightArm.add(orb);
     }
   } else if (st.tool === 'bow') {
-    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.45 * s, 0.04 * s, 6, 12, Math.PI), woodMat);
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.45 * s, 0.04 * s, 5, 10, Math.PI), woodMat);
     bow.rotation.z = -Math.PI / 2;
     bow.position.set(0, -0.1 * s, 0.35 * s);
     leftArm.add(bow);
   } else if (st.tool === 'hammer' || st.tool === 'pick') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.04 * s, 0.9 * s, 6), woodMat);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.04 * s, 0.9 * s, 5), woodMat);
     handle.position.set(0, -0.42 * s, 0.25 * s);
     handle.rotation.x = Math.PI / 3;
     rightArm.add(handle);
@@ -192,6 +211,7 @@ export function createArticulatedHuman3D(role: Human3DRole): AnimatedHuman3D {
     speed: 3.2,
     progress: 0,
     role,
+    accumDt: 0,
   };
 }
 
@@ -284,8 +304,25 @@ export function createLivingVillagePopulation3D(
   return { group, humans };
 }
 
-export function updateAnimatedHumans3D(humans: AnimatedHuman3D[], dt: number, elapsed: number) {
-  for (const h of humans) {
+export function updateAnimatedHumans3D(
+  humans: AnimatedHuman3D[],
+  dt: number,
+  elapsed: number,
+  camFocusX = 0,
+  camFocusZ = 0
+) {
+  for (let hi = 0; hi < humans.length; hi++) {
+    const h = humans[hi];
+    // Distance-based LOD throttling: distant characters update at ~15 Hz instead of every frame!
+    const dxCam = h.root.position.x - camFocusX;
+    const dzCam = h.root.position.z - camFocusZ;
+    const distSq = dxCam * dxCam + dzCam * dzCam;
+    const stepDt = distSq > 1600 ? (h.accumDt += dt) : dt;
+    if (distSq > 1600) {
+      if (h.accumDt < 0.066) continue;
+      h.accumDt = 0;
+    }
+
     if (h.role === 'builder') {
       // Animated hammering motion on construction site!
       h.rightArm.rotation.x = -0.9 + Math.sin(elapsed * 9.5) * 0.75;
@@ -302,22 +339,28 @@ export function updateAnimatedHumans3D(humans: AnimatedHuman3D[], dt: number, el
       continue;
     }
 
-    // Compute total polyline length and advance smoothly along road waypoints
+    // Lazily precompute polyline segment lengths ONCE (zero per-frame array allocations!)
     const pts = h.waypoints;
-    let totalLen = 0;
-    const segLens: number[] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      segLens.push(l);
-      totalLen += l;
+    if (!h.segLens || h.totalLen === undefined) {
+      const segLens: number[] = new Array(pts.length);
+      let totalLen = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        segLens[i] = l;
+        totalLen += l;
+      }
+      h.segLens = segLens;
+      h.totalLen = totalLen;
     }
+    const totalLen = h.totalLen;
     if (totalLen < 0.1) continue;
 
-    h.progress = (h.progress + (h.speed * dt) / totalLen) % 1;
+    h.progress = (h.progress + (h.speed * stepDt) / totalLen) % 1;
     let dist = h.progress * totalLen;
     let idx = 0;
+    const segLens = h.segLens;
     while (idx < segLens.length - 1 && dist > segLens[idx]) {
       dist -= segLens[idx];
       idx++;

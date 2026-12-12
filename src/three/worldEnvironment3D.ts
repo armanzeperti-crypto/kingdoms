@@ -88,86 +88,84 @@ function getTerrainHeight(x: number, z: number): number {
   return Math.max(-2.0, h);
 }
 
-function createCypressTree(scale = 1, seed = 1, tex: WorldTextures): THREE.Group {
+function createCypressTree(
+  scale: number,
+  seed: number,
+  trunkMat: THREE.Material,
+  foliageMat: THREE.Material
+): THREE.Group {
   const g = new THREE.Group();
-  const trunkMat = makePbrMaterial(tex.bark, { color: 0x8e7258, roughness: 0.96, metalness: 0.02 });
-  const foliageMat = makePbrMaterial(tex.foliage, {
-    color: seed % 2 === 0 ? 0x6f9260 : 0x7da068,
-    roughness: 0.9,
-    metalness: 0.02,
-  });
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.28 * scale, 1.2 * scale, 8), trunkMat);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.28 * scale, 1.2 * scale, 6), trunkMat);
   trunk.position.y = 0.6 * scale;
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
+  trunk.castShadow = false;
+  trunk.receiveShadow = false;
   g.add(trunk);
 
-  // Layered realistic Persian cypress tiers instead of a single flat cartoon cone
+  // Layered realistic Persian cypress tiers (castShadow = false for smooth mobile WebView FPS)
   const tiers: [number, number, number][] = [
     [0.95, 2.2, 1.9],
-    [0.82, 2.3, 3.0],
-    [0.62, 2.0, 4.1],
-    [0.36, 1.4, 5.0],
+    [0.8, 2.2, 3.1],
+    [0.52, 1.9, 4.3],
   ];
   for (let i = 0; i < tiers.length; i++) {
     const [rad, h, py] = tiers[i];
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * scale, h * scale, 10), foliageMat);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(rad * scale, h * scale, 7), foliageMat);
     cone.position.set(Math.sin(seed + i) * 0.04 * scale, py * scale, Math.cos(seed + i) * 0.04 * scale);
     cone.rotation.y = (seed * 0.7 + i * 0.5) % Math.PI;
-    cone.castShadow = true;
+    cone.castShadow = false;
     cone.receiveShadow = true;
     g.add(cone);
   }
   return g;
 }
 
-function createOliveTree(scale = 1, tex: WorldTextures): THREE.Group {
+function createOliveTree(
+  scale: number,
+  trunkMat: THREE.Material,
+  leafMat: THREE.Material
+): THREE.Group {
   const g = new THREE.Group();
-  const trunkMat = makePbrMaterial(tex.bark, { color: 0x9b8268, roughness: 0.96 });
-  const leafMat = makePbrMaterial(tex.foliage, { color: 0x98ae7c, roughness: 0.88 });
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.32 * scale, 1.55 * scale, 8), trunkMat);
-  trunk.position.y = 0.78 * scale;
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.3 * scale, 1.5 * scale, 6), trunkMat);
+  trunk.position.y = 0.75 * scale;
+  trunk.castShadow = false;
+  trunk.receiveShadow = false;
   g.add(trunk);
 
-  // Gnarled spreading boughs
-  for (const [bx, bz, rz] of [[-0.3, 0.15, 0.45], [0.32, -0.18, -0.42]] as [number, number, number][]) {
-    const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * scale, 0.14 * scale, 0.95 * scale, 6), trunkMat);
-    branch.position.set(bx * scale, 1.45 * scale, bz * scale);
-    branch.rotation.z = rz;
-    branch.castShadow = true;
-    g.add(branch);
-  }
-
   const puffs: [number, number, number, number][] = [
-    [0, 2.3, 0, 1.15],
-    [0.72, 1.92, 0.38, 0.86],
-    [-0.68, 1.98, -0.32, 0.9],
-    [0.18, 2.68, -0.42, 0.78],
-    [-0.25, 2.45, 0.52, 0.74],
+    [0, 2.25, 0, 1.15],
+    [0.7, 1.92, 0.36, 0.85],
+    [-0.65, 1.96, -0.32, 0.88],
+    [0.16, 2.62, -0.38, 0.76],
   ];
   for (const [px, py, pz, pr] of puffs) {
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(pr * scale, 1), leafMat);
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(pr * scale, 0), leafMat);
     m.scale.set(1.12, 0.82, 1.05);
     m.position.set(px * scale, py * scale, pz * scale);
-    m.castShadow = true;
+    m.castShadow = false;
     m.receiveShadow = true;
     g.add(m);
   }
   return g;
 }
 
+interface SharedRoadMats {
+  royal: THREE.MeshStandardMaterial;
+  cobble: THREE.MeshStandardMaterial;
+  dirt: THREE.MeshStandardMaterial;
+  curb: THREE.MeshStandardMaterial;
+  royalInlay: THREE.MeshStandardMaterial;
+}
+
 function createRoadRibbon(
   points: [number, number][],
   width: number,
   style: 'royal' | 'cobble' | 'dirt',
-  tex: WorldTextures
+  roadMats: SharedRoadMats
 ): THREE.Group {
   const g = new THREE.Group();
-  const roadSet = style === 'dirt' ? tex.dirtRoad : tex.cobbleRoad;
+  const mat = style === 'royal' ? roadMats.royal : style === 'cobble' ? roadMats.cobble : roadMats.dirt;
 
   for (let i = 0; i < points.length - 1; i++) {
     const [x1, z1] = points[i];
@@ -177,41 +175,23 @@ function createRoadRibbon(
     const len = Math.hypot(dx, dz);
     if (len < 0.1) continue;
 
-    const rx = Math.max(1, width / 3);
-    const ry = Math.max(1, len / 3.2);
-    const segMap = roadSet.map.clone();
-    segMap.needsUpdate = true;
-    segMap.repeat.set(rx, ry);
-    const segBump = roadSet.bumpMap.clone();
-    segBump.needsUpdate = true;
-    segBump.repeat.set(rx, ry);
-
-    const mat = new THREE.MeshStandardMaterial({
-      map: segMap,
-      bumpMap: segBump,
-      bumpScale: roadSet.bumpScale,
-      roughnessMap: roadSet.roughnessMap,
-      roughness: style === 'dirt' ? 0.96 : 0.88,
-      metalness: 0.03,
-      color: style === 'royal' ? 0xd9cab0 : style === 'cobble' ? 0xcbbba0 : 0xc6b08c,
-    });
-
     const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, len + width * 0.32), mat);
     seg.position.set((x1 + x2) / 2, style === 'royal' ? 0.08 : 0.05, (z1 + z2) / 2);
     seg.rotation.y = Math.atan2(dx, dz);
+    seg.castShadow = false;
     seg.receiveShadow = true;
     g.add(seg);
 
-    // Subtle stone curb border on royal & cobble streets
+    // Subtle stone curb border on royal & cobble streets (shared material, no shadow casting)
     if (style !== 'dirt') {
-      const curbMat = new THREE.MeshStandardMaterial({ color: 0x7e6d53, roughness: 0.92 });
       for (const side of [-1, 1]) {
-        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, len), curbMat);
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, len), roadMats.curb);
         const angle = Math.atan2(dx, dz);
         const nx = Math.cos(angle) * (width * 0.5 + 0.08) * side;
         const nz = -Math.sin(angle) * (width * 0.5 + 0.08) * side;
         curb.position.set((x1 + x2) / 2 + nx, 0.08, (z1 + z2) / 2 + nz);
         curb.rotation.y = angle;
+        curb.castShadow = false;
         curb.receiveShadow = true;
         g.add(curb);
       }
@@ -219,11 +199,9 @@ function createRoadRibbon(
 
     // Glazed turquoise mosaic royal inlay strip along the North-South Royal Boulevard
     if (style === 'royal' && Math.abs(x1) < 1 && Math.abs(x2) < 1 && z2 <= 24) {
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.7, 0.16, len),
-        makePbrMaterial(tex.turquoiseDome, { roughness: 0.52, metalness: 0.2 })
-      );
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, len), roadMats.royalInlay);
       strip.position.set((x1 + x2) / 2, 0.085, (z1 + z2) / 2);
+      strip.castShadow = false;
       strip.receiveShadow = true;
       g.add(strip);
     }
@@ -299,14 +277,14 @@ export function createTorchBrazier(
   group.position.set(x, y, z);
 
   const bowl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.34, 0.2, 0.42, 10),
+    new THREE.CylinderGeometry(0.34, 0.2, 0.42, 7),
     new THREE.MeshStandardMaterial({ color: 0x8e6b32, metalness: 0.78, roughness: 0.32 })
   );
-  bowl.castShadow = true;
+  bowl.castShadow = false;
   group.add(bowl);
 
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa634 });
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.7, 8), flameMat);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.7, 6), flameMat);
   flame.position.y = 0.46;
   group.add(flame);
 
@@ -318,7 +296,7 @@ export function createTorchBrazier(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const halo = new THREE.Mesh(new THREE.SphereGeometry(0.82, 10, 8), haloMat);
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(0.82, 7, 6), haloMat);
   halo.position.y = 0.52;
   group.add(halo);
 
@@ -423,7 +401,7 @@ function populateFortressWalls(
         const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.72, 0.9), mats.wall);
         merlon.position.set(mx, wallHeight + 0.36, mz);
         merlon.rotation.y = angle;
-        merlon.castShadow = true;
+        merlon.castShadow = false;
         wallsGroup.add(merlon);
       }
     };
@@ -534,9 +512,8 @@ function populateFortressWalls(
     flag.castShadow = true;
     tower.add(flag);
 
-    // Night fire brazier on every tower (4 main corner towers cast real warm PointLights at night!)
-    const isMainCorner = idx === 2 || idx === 3 || idx === 6 || idx === 7;
-    const torch = createTorchBrazier(-1.1, towerHeight + 0.25, 1.1, isMainCorner);
+    // Night fire brazier on every tower (flames + halos on all 8 towers; dynamic PointLights kept on Citadel & Gatehouse to stay ultra-fast on mobile!)
+    const torch = createTorchBrazier(-1.1, towerHeight + 0.25, 1.1, false);
     tower.add(torch.group);
     torches.push(torch.node);
 
@@ -551,8 +528,8 @@ export function createWorldEnvironment3D(
   const root = new THREE.Group();
   const torches: TorchNode3D[] = [];
 
-  // 1. Sculpted 3D Persian Highland Valley Terrain
-  const terrainGeo = new THREE.PlaneGeometry(250, 200, 96, 76);
+  // 1. Sculpted 3D Persian Highland Valley Terrain (optimized 56x44 mesh for mobile GPUs)
+  const terrainGeo = new THREE.PlaneGeometry(250, 200, 56, 44);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
@@ -617,13 +594,20 @@ export function createWorldEnvironment3D(
   plazaMesh.receiveShadow = true;
   root.add(plazaMesh);
 
-  // 3. Complete 3D Connected Road Network (reaching ALL 20 buildings!)
+  // 3. Complete 3D Connected Road Network (shared cached PBR materials — zero texture cloning!)
+  const roadMats: SharedRoadMats = {
+    royal: makePbrMaterial(tex.cobbleRoad, { roughness: 0.88, metalness: 0.03, color: 0xd9cab0 }),
+    cobble: makePbrMaterial(tex.cobbleRoad, { roughness: 0.88, metalness: 0.03, color: 0xcbbba0 }),
+    dirt: makePbrMaterial(tex.dirtRoad, { roughness: 0.96, metalness: 0.02, color: 0xc6b08c }),
+    curb: new THREE.MeshStandardMaterial({ color: 0x7e6d53, roughness: 0.92 }),
+    royalInlay: makePbrMaterial(tex.turquoiseDome, { roughness: 0.52, metalness: 0.2 }),
+  };
   for (const seg of ROAD_NETWORK_3D) {
-    root.add(createRoadRibbon(seg.points, seg.width, seg.style, tex));
+    root.add(createRoadRibbon(seg.points, seg.width, seg.style, roadMats));
   }
 
-  // 4. Sparkling Reflective 3D Turquoise Persian River (Physical Clearcoat + True Tangent-Space Normal Map!)
-  const waterGeo = new THREE.PlaneGeometry(250, 12.8, 72, 6);
+  // 4. Sparkling Reflective 3D Turquoise Persian River (Mobile-optimized Standard PBR + Normal Map!)
+  const waterGeo = new THREE.PlaneGeometry(250, 12.8, 48, 4);
   waterGeo.rotateX(-Math.PI / 2);
   const wPos = waterGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < wPos.count; i++) {
@@ -632,23 +616,21 @@ export function createWorldEnvironment3D(
     wPos.setZ(i, wz + riverCenterZ(wx));
   }
   waterGeo.computeVertexNormals();
-  const waterMat = new THREE.MeshPhysicalMaterial({
+  const waterMat = new THREE.MeshStandardMaterial({
     map: tex.water.map,
     normalMap: tex.water.normalMap,
     normalScale: new THREE.Vector2(0.85, 0.85),
     roughnessMap: tex.water.roughnessMap,
     color: 0x248ea4,
     roughness: 0.16,
-    metalness: 0.24,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-    reflectivity: 0.95,
-    envMapIntensity: 1.45,
+    metalness: 0.28,
+    envMapIntensity: 1.35,
     transparent: true,
     opacity: 0.93,
   });
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = -0.35;
+  waterMesh.castShadow = false;
   waterMesh.receiveShadow = true;
   root.add(waterMesh);
 
@@ -681,14 +663,24 @@ export function createWorldEnvironment3D(
     [14, -30, 'cypress', 1.05],
     [-50, -32, 'cypress', 1.25],
   ];
+  // Shared cached materials across ALL valley trees (zero duplicate materials!)
+  const cypressTrunkMat = makePbrMaterial(tex.bark, { color: 0x8e7258, roughness: 0.96, metalness: 0.02 });
+  const cypressLeafMatA = makePbrMaterial(tex.foliage, { color: 0x6f9260, roughness: 0.9, metalness: 0.02 });
+  const cypressLeafMatB = makePbrMaterial(tex.foliage, { color: 0x7da068, roughness: 0.9, metalness: 0.02 });
+  const oliveTrunkMat = makePbrMaterial(tex.bark, { color: 0x9b8268, roughness: 0.96 });
+  const oliveLeafMat = makePbrMaterial(tex.foliage, { color: 0x98ae7c, roughness: 0.88 });
+
   treeCoords.forEach(([tx, tz, kind, sc], i) => {
     const ty = Math.max(0, getTerrainHeight(tx, tz));
-    const tree = kind === 'cypress' ? createCypressTree(sc, i, tex) : createOliveTree(sc, tex);
+    const tree =
+      kind === 'cypress'
+        ? createCypressTree(sc, i, cypressTrunkMat, i % 2 === 0 ? cypressLeafMatA : cypressLeafMatB)
+        : createOliveTree(sc, oliveTrunkMat, oliveLeafMat);
     tree.position.set(tx, ty, tz);
     root.add(tree);
   });
 
-  // 8. Sculpted Rocky Outcrops & Zagros Boulders on Eastern Highland
+  // 8. Sculpted Rocky Outcrops & Zagros Boulders on Eastern Highland (castShadow = false for mobile FPS)
   const rockMat = makePbrMaterial(tex.rock, { roughness: 0.95 });
   const rockCoords: [number, number, number][] = [
     [66, -24, 4.2],
@@ -700,11 +692,11 @@ export function createWorldEnvironment3D(
     [-26, -42, 4.8],
   ];
   for (const [rx, rz, rs] of rockCoords) {
-    const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 1), rockMat);
+    const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), rockMat);
     boulder.scale.set(1.4, 0.72, 1.1);
     boulder.position.set(rx, Math.max(0, getTerrainHeight(rx, rz)) + rs * 0.25, rz);
     boulder.rotation.set(rx * 0.1, rz * 0.2, 0);
-    boulder.castShadow = true;
+    boulder.castShadow = false;
     boulder.receiveShadow = true;
     root.add(boulder);
   }

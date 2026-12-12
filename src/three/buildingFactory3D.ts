@@ -56,6 +56,16 @@ interface EraPalette {
   fabricBase: PbrTextureSet;
 }
 
+const eraPaletteCache = new Map<EraId, { texRef: WorldTextures; palette: EraPalette }>();
+
+function getCachedEraPalette(era: EraId, tex: WorldTextures): EraPalette {
+  const hit = eraPaletteCache.get(era);
+  if (hit && hit.texRef === tex) return hit.palette;
+  const palette = makeEraPalette(era, tex);
+  eraPaletteCache.set(era, { texRef: tex, palette });
+  return palette;
+}
+
 function makeEraPalette(era: EraId, tex: WorldTextures): EraPalette {
   const wallSet =
     era === 1 ? tex.mudbrick : era === 2 ? tex.limestone : era === 3 ? tex.parthianBrick : tex.sasanianMarble;
@@ -242,18 +252,17 @@ function addArchway(
 }
 
 function addMiniCypress(parent: THREE.Object3D, x: number, y: number, z: number, scale = 1, p: EraPalette) {
-  const t = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * scale, 0.17 * scale, 0.72 * scale, 8), p.bark);
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * scale, 0.17 * scale, 0.72 * scale, 6), p.bark);
   t.position.set(x, y + 0.36 * scale, z);
-  t.castShadow = true;
+  t.castShadow = false;
   parent.add(t);
   for (const [rad, h, py] of [
     [0.58, 1.5, 1.25],
-    [0.44, 1.35, 2.05],
-    [0.26, 0.95, 2.7],
+    [0.42, 1.35, 2.1],
   ] as [number, number, number][]) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(rad * scale, h * scale, 9), p.foliage);
+    const f = new THREE.Mesh(new THREE.ConeGeometry(rad * scale, h * scale, 7), p.foliage);
     f.position.set(x, y + py * scale, z);
-    f.castShadow = true;
+    f.castShadow = false;
     f.receiveShadow = true;
     parent.add(f);
   }
@@ -429,7 +438,7 @@ function buildCourt(g: THREE.Group, era: EraId, p: EraPalette, torches: TorchNod
   addMiniCypress(g, 3.5, 1.0, 3.1, 0.95, p);
   addBanner(g, -3.2, 1.0, 3.4, 3.2, p);
   addBanner(g, 3.2, 1.0, 3.4, 3.2, p);
-  const t1 = createTorchBrazier(-1.8, 1.15, 3.6, true);
+  const t1 = createTorchBrazier(-1.8, 1.15, 3.6, false);
   const t2 = createTorchBrazier(1.8, 1.15, 3.6, false);
   g.add(t1.group, t2.group);
   torches.push(t1.node, t2.node);
@@ -875,6 +884,21 @@ function buildOuterBuilding(
   }
 }
 
+const MAIN_SHADOW_CASTER_BUILDINGS = new Set<BuildingId>([
+  'citadel',
+  'wall',
+  'court',
+  'academy',
+  'market',
+  'granary',
+  'warehouse',
+  'infirmary',
+  'infantry_barracks',
+  'archery_range',
+  'stables',
+  'siege_workshop',
+]);
+
 export function createBuilding3D(
   id: BuildingId,
   era: EraId,
@@ -882,7 +906,8 @@ export function createBuilding3D(
   locked: boolean
 ): BuiltBuilding3D {
   const group = new THREE.Group();
-  const p = makeEraPalette(era, tex);
+  // Share cached EraPalette across buildings to minimize WebGL material/shader switches!
+  const p = locked ? makeEraPalette(era, tex) : getCachedEraPalette(era, tex);
   const animatedProps: AnimatedProp3D[] = [];
   const torches: TorchNode3D[] = [];
 
@@ -926,6 +951,16 @@ export function createBuilding3D(
     default:
       buildOuterBuilding(id, group, p, animatedProps, torches);
       break;
+  }
+
+  // Shadow optimization: keep castShadow ONLY on Citadel, Walls & primary inner castle buildings!
+  const allowShadows = MAIN_SHADOW_CASTER_BUILDINGS.has(id);
+  if (!allowShadows) {
+    group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = false;
+      }
+    });
   }
 
   // Dim locked buildings visually (e.g., Gold Mint before Era 2, Southern Orchard before Lv 3)
@@ -989,16 +1024,16 @@ export function createScaffolding3D(radius = 4.6, height = 5.4): THREE.Group {
     [-radius, radius],
   ];
   for (const [cx, cz] of corners) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, height, 6), poleMat);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, height, 5), poleMat);
     pole.position.set(cx, height / 2, cz);
-    pole.castShadow = true;
+    pole.castShadow = false;
     g.add(pole);
   }
   for (const h of [height * 0.42, height * 0.82]) {
-    addBox(g, radius * 2.08, 0.22, 0.45, 0, h, radius, plankMat);
-    addBox(g, radius * 2.08, 0.22, 0.45, 0, h, -radius, plankMat);
-    addBox(g, 0.45, 0.22, radius * 2.08, radius, h, 0, plankMat);
-    addBox(g, 0.45, 0.22, radius * 2.08, -radius, h, 0, plankMat);
+    addBox(g, radius * 2.08, 0.22, 0.45, 0, h, radius, plankMat).castShadow = false;
+    addBox(g, radius * 2.08, 0.22, 0.45, 0, h, -radius, plankMat).castShadow = false;
+    addBox(g, 0.45, 0.22, radius * 2.08, radius, h, 0, plankMat).castShadow = false;
+    addBox(g, 0.45, 0.22, radius * 2.08, -radius, h, 0, plankMat).castShadow = false;
   }
   return g;
 }
