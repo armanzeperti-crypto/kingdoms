@@ -1051,6 +1051,9 @@ export default function App() {
               <h3 className="text-base font-black text-gold-300 flex items-center gap-2">
                 <Settings className="w-5 h-5" />
                 تنظیمات بازی و گرافیک
+                <span className="px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-400/60 text-[10px] font-black text-emerald-300">
+                  v1.1
+                </span>
               </h3>
               <button
                 type="button"
