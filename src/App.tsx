@@ -2,44 +2,73 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
+  ArrowUpCircle,
+  Award,
   BookOpen,
   Castle,
+  CheckCircle2,
   Clock,
   Crown,
   Flag,
+  Hammer,
   HeartPulse,
+  Lock,
+  Moon,
   Scale,
+  ScrollText,
   ShieldAlert,
+  Sparkles,
+  Sun,
   Swords,
-  Wrench,
+  Trophy,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
   BuildingId,
   BUILDINGS,
   CampaignStage,
+  ERA_ONBOARDING_GUIDES,
   ERAS,
+  getBuildingArtwork,
+  getBuildingUpgradeCost,
+  getBuildingUpgradeTimeSec,
+  getCitadelPrerequisites,
+  getEraForCitadelLevel,
   GovernanceStyle,
+  MAX_CITADEL_LEVEL,
   ResearchId,
   RESOURCE_META,
   ResourceKey,
   SEASONS,
+  SECOND_BUILDER_GOLD_COST,
+  TroopCategory,
   TroopId,
+  TUTORIAL_STEPS,
 } from './data/gameConfig';
 import {
+  appointCommander,
   BattleReport,
+  canAfford,
   chooseGovernanceStyle,
+  claimMainQuestChapter,
+  claimTutorialStep,
+  claimWeeklyLeaderboardReward,
   executeMarketTrade,
   formatDuration,
   formatPersianNumber,
   GameState,
+  getActiveMainQuestProgress,
   getCurrentSeason,
+  getDayNightStatus,
   getHourlyProduction,
   getResourceStorageCaps,
+  isCurrentTutorialStepReady,
   loadGameState,
+  performPrestige,
   queueInfirmaryHealing,
   queueTroopTraining,
-  queueWeaponCraft,
   resolveCampaignBattle,
   resolveEconomicDilemma,
   resyncClockAfterWarning,
@@ -49,49 +78,61 @@ import {
   startResearch,
   tickGameState,
   triggerImmediateRaidStrike,
+  unlockCommander,
+  unlockSecondBuilder,
+  upgradeCommanderWithBooks,
   validateTimeAndAdvanceOffline,
 } from './engine/gameEngine';
 import {
   getMonotonicTimeMs,
-  playKingCoronationAudio,
   purchaseCafeBazaarGoldPack,
   scheduleGameNotification,
   watchTapsellRewardedAd,
 } from './services/androidBridge';
+import { soundEngine } from './services/soundEngine';
 import { CastleView } from './components/CastleView';
 import { BarracksModal } from './components/BarracksModal';
-import { ArmoryModal } from './components/ArmoryModal';
 import { AcademyModal } from './components/AcademyModal';
 import { MarketModal } from './components/MarketModal';
 import { CourtModal } from './components/CourtModal';
 import { InfirmaryModal } from './components/InfirmaryModal';
 import { CampaignMap } from './components/CampaignMap';
 import { BattleSimulator } from './components/BattleSimulator';
+import { TutorialKnightModal } from './components/TutorialKnightModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { MainQuestsModal } from './components/MainQuestsModal';
 
-type MainTab = 'castle' | 'army' | 'academy' | 'court' | 'campaign';
-type ArmySubTab = 'barracks' | 'armory' | 'infirmary' | 'market';
+type InteriorScreen =
+  | null
+  | 'building_upgrade'
+  | 'barracks'
+  | 'academy'
+  | 'market'
+  | 'court'
+  | 'infirmary'
+  | 'campaign'
+  | 'quests'
+  | 'leaderboard';
 
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadGameState(Date.now(), 0));
-  const [activeTab, setActiveTab] = useState<MainTab>('castle');
-  const [armySubTab, setArmySubTab] = useState<ArmySubTab>('barracks');
+  const [activeScreen, setActiveScreen] = useState<InteriorScreen>(null);
+  const [inspectedBuilding, setInspectedBuilding] = useState<BuildingId | null>(null);
+  const [barracksCategory, setBarracksCategory] = useState<TroopCategory>('infantry');
   const [toast, setToast] = useState<{ text: string; tone: 'gold' | 'error' | 'success' } | null>(null);
   const [activeBattleReport, setActiveBattleReport] = useState<BattleReport | null>(null);
   const [showRaidModal, setShowRaidModal] = useState(false);
+  const [showBuilderModal, setShowBuilderModal] = useState(false);
+  const [showTutorialOverlay, setShowTutorialOverlay] = useState<boolean>(true);
   const [busyPayment, setBusyPayment] = useState(false);
   const [offlineBannerSec, setOfflineBannerSec] = useState<number>(0);
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => soundEngine.isMuted());
 
   const monotonicRef = useRef<number>(0);
-  const mainScrollRef = useRef<HTMLElement | null>(null);
-  const stateRef = useRef<GameState>(state);
-  stateRef.current = state;
-
-  useEffect(() => {
-    if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = 0;
-    }
-    window.scrollTo({ top: 0 });
-  }, [activeTab, armySubTab]);
+  const prevRaidIdRef = useRef<string | null>(null);
+  const prevTotalLevelsRef = useRef<number>(
+    Object.values(state.buildings).reduce((s, v) => s + (v || 0), 0)
+  );
 
   const showToast = useCallback((text: string, tone: 'gold' | 'error' | 'success' = 'gold') => {
     setToast({ text, tone });
@@ -103,7 +144,7 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Initial offline progression & anti-time-cheat validation using Monotonic Clock
+  // Initial offline progression & anti-time-cheat validation
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -111,14 +152,8 @@ export default function App() {
       monotonicRef.current = mono;
       if (!mounted) return;
       setState((prev) => {
-        const { nextState, offlineSecondsApplied } = validateTimeAndAdvanceOffline(
-          prev,
-          Date.now(),
-          mono
-        );
-        if (offlineSecondsApplied >= 15) {
-          setOfflineBannerSec(offlineSecondsApplied);
-        }
+        const { nextState, offlineSecondsApplied } = validateTimeAndAdvanceOffline(prev, Date.now(), mono);
+        if (offlineSecondsApplied >= 15) setOfflineBannerSec(offlineSecondsApplied);
         saveGameState(nextState);
         return nextState;
       });
@@ -128,36 +163,102 @@ export default function App() {
     };
   }, []);
 
-  // Play coronation fanfare when entering a new Era
+  // Unlock Web Audio API on very first user tap/click/key & subscribe to Mute state
+  useEffect(() => {
+    const unsub = soundEngine.subscribeMute(setAudioMuted);
+    const handleFirstInteraction = () => {
+      soundEngine.unlock();
+      soundEngine.startEraMusic(state.era);
+    };
+    window.addEventListener('pointerdown', handleFirstInteraction, { once: true, passive: true });
+    window.addEventListener('keydown', handleFirstInteraction, { once: true, passive: true });
+    return () => {
+      unsub();
+      window.removeEventListener('pointerdown', handleFirstInteraction);
+      window.removeEventListener('keydown', handleFirstInteraction);
+    };
+  }, []);
+
+  // Switch Persian Era background music whenever Era changes
+  useEffect(() => {
+    soundEngine.startEraMusic(state.era);
+  }, [state.era]);
+
+  // Play King Coronation fanfare + voiceover on Era transition
   useEffect(() => {
     if (state.pendingCoronationEra) {
-      playKingCoronationAudio(state.pendingCoronationEra);
+      const targetEra = ERAS[state.pendingCoronationEra];
+      soundEngine.playKingCoronationVoice(state.pendingCoronationEra, targetEra.kingQuote);
     }
   }, [state.pendingCoronationEra]);
 
-  // 1-second authoritative tick + auto-save + live backward-clock anti-cheat guard
+  // Play dramatic war horn whenever a new online raider attack appears
+  useEffect(() => {
+    const rid = state.incomingRaid?.id ?? null;
+    if (rid && rid !== prevRaidIdRef.current) {
+      soundEngine.playSfx('raid_horn');
+    }
+    prevRaidIdRef.current = rid;
+  }, [state.incomingRaid?.id]);
+
+  // Play celebratory fanfare whenever any building finishes leveling up
+  useEffect(() => {
+    const totalLv = Object.values(state.buildings).reduce((s, v) => s + (v || 0), 0);
+    if (totalLv > prevTotalLevelsRef.current) {
+      soundEngine.playSfx('level_up');
+    }
+    prevTotalLevelsRef.current = totalLv;
+  }, [state.buildings]);
+
+  // 1-second authoritative tick + auto-save (3h Season & 11m Day/Night advance ONLY while actively visible!)
   useEffect(() => {
     const interval = window.setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
       const now = Date.now();
       const mono = await getMonotonicTimeMs();
       monotonicRef.current = mono;
-
       setState((prev) => {
         if (prev.timeCheatFrozen) return prev;
-        // Detect backward or huge forward system clock tamper mid-session
         const wallDiff = now - prev.lastActiveTimestamp;
         if (wallDiff < -10_000 || wallDiff > 120_000) {
           const { nextState } = validateTimeAndAdvanceOffline(prev, now, mono);
           saveGameState(nextState);
           return nextState;
         }
-        const next = tickGameState(prev, 1, now, mono);
+        const next = tickGameState(prev, 1, now, mono, false);
         saveGameState(next);
         return next;
       });
     }, 1000);
     return () => window.clearInterval(interval);
   }, []);
+
+  // Clicking ANY building opens its dedicated interior directly + plays context-specific SFX!
+  const handleSelectVillageBuilding = (id: BuildingId) => {
+    soundEngine.playBuildingClickSfx(id);
+    setInspectedBuilding(id);
+    if (id === 'academy') setActiveScreen('academy');
+    else if (id === 'market') setActiveScreen('market');
+    else if (id === 'court') setActiveScreen('court');
+    else if (id === 'infirmary') setActiveScreen('infirmary');
+    else if (id === 'infantry_barracks') {
+      setBarracksCategory('infantry');
+      setActiveScreen('barracks');
+    } else if (id === 'archery_range') {
+      setBarracksCategory('archer');
+      setActiveScreen('barracks');
+    } else if (id === 'stables') {
+      setBarracksCategory('cavalry');
+      setActiveScreen('barracks');
+    } else if (id === 'siege_workshop') {
+      setBarracksCategory('siege');
+      setActiveScreen('barracks');
+    } else {
+      setActiveScreen('building_upgrade');
+    }
+  };
 
   // ===== ACTION HANDLERS =====
   const handleUpgradeBuilding = (id: BuildingId) => {
@@ -166,35 +267,28 @@ export default function App() {
       showToast(error, 'error');
       return;
     }
+    soundEngine.playSfx('build_start');
     setState(nextState);
     saveGameState(nextState);
-    if (nextState.buildQueue) {
-      scheduleGameNotification(
-        101,
-        'ارتقای بنا تکمیل شد',
-        `${BUILDINGS[id].name} به سطح ${nextState.buildQueue.targetLevel} رسید.`,
-        nextState.buildQueue.totalSec
-      );
+    const active = nextState.buildQueues.find((q) => q.buildingId === id);
+    if (active) {
+      scheduleGameNotification(101, 'ارتقای ساختمان تکمیل شد', `${BUILDINGS[id].name} به سطح ${active.targetLevel.toLocaleString('fa-IR')} رسید.`, active.totalSec);
     }
-    showToast(`ارتقای ${BUILDINGS[id].name} آغاز شد.`, 'success');
+    showToast(`ساخت‌وساز ${BUILDINGS[id].name} آغاز شد!`, 'success');
+    setActiveScreen(null);
   };
 
-  const handleOpenBuildingScreen = (id: BuildingId) => {
-    if (id === 'academy') setActiveTab('academy');
-    else if (id === 'court') setActiveTab('court');
-    else if (id === 'armory') {
-      setActiveTab('army');
-      setArmySubTab('armory');
-    } else if (id === 'infirmary') {
-      setActiveTab('army');
-      setArmySubTab('infirmary');
-    } else if (id === 'market') {
-      setActiveTab('army');
-      setArmySubTab('market');
-    } else {
-      setActiveTab('army');
-      setArmySubTab('barracks');
+  const handleUnlockSecondBuilder = () => {
+    const { nextState, error } = unlockSecondBuilder(state);
+    if (error) {
+      showToast(error, 'error');
+      return;
     }
+    soundEngine.playSfx('level_up');
+    setState(nextState);
+    saveGameState(nextState);
+    setShowBuilderModal(false);
+    showToast('کارگر دوم به‌صورت دائمی آزاد شد! اکنون هم‌زمان ۲ ساختمان بسازید.', 'gold');
   };
 
   const handleStartResearch = (id: ResearchId) => {
@@ -203,20 +297,10 @@ export default function App() {
       showToast(error, 'error');
       return;
     }
+    soundEngine.playSfx('research_start');
     setState(nextState);
     saveGameState(nextState);
     showToast('پژوهش جدید در دانش‌سرا آغاز شد.', 'success');
-  };
-
-  const handleCraftWeapon = (troopId: TroopId, qty: number) => {
-    const { nextState, error } = queueWeaponCraft(state, troopId, qty);
-    if (error) {
-      showToast(error, 'error');
-      return;
-    }
-    setState(nextState);
-    saveGameState(nextState);
-    showToast(`${qty.toLocaleString('fa-IR')} سلاح به صف اسلحه‌سازی افزوده شد.`, 'success');
   };
 
   const handleTrainTroop = (troopId: TroopId, qty: number) => {
@@ -225,9 +309,10 @@ export default function App() {
       showToast(error, 'error');
       return;
     }
+    soundEngine.playSfx('train_troop');
     setState(nextState);
     saveGameState(nextState);
-    showToast(`${qty.toLocaleString('fa-IR')} سرباز به صف آموزش افزوده شد.`, 'success');
+    showToast(`آموزش ${qty.toLocaleString('fa-IR')} سرباز در پادگان آغاز شد.`, 'success');
   };
 
   const handleSplitSquad = (troopId: TroopId, attackCount: number) => {
@@ -242,24 +327,22 @@ export default function App() {
       showToast(error, 'error');
       return;
     }
+    soundEngine.playSfx('heal');
     setState(nextState);
     saveGameState(nextState);
     showToast(`مداوای ${qty.toLocaleString('fa-IR')} سرباز مجروح آغاز شد.`, 'success');
   };
 
-  const handleTrade = (
-    resource: Exclude<ResourceKey, 'gold'>,
-    mode: 'buy' | 'sell',
-    amount: number
-  ) => {
+  const handleTrade = (resource: Exclude<ResourceKey, 'gold'>, mode: 'buy' | 'sell', amount: number) => {
     const { nextState, error } = executeMarketTrade(state, resource, mode, amount);
     if (error) {
       showToast(error, 'error');
       return;
     }
+    soundEngine.playSfx('market_trade');
     setState(nextState);
     saveGameState(nextState);
-    showToast(mode === 'buy' ? 'خرید منبع از بازار انجام شد.' : 'فروش منبع به خزانه طلا انجام شد.', 'success');
+    showToast(mode === 'buy' ? 'خرید منبع انجام شد.' : 'فروش منبع به خزانه طلا انجام شد.', 'success');
   };
 
   const handleWatchRewardedAd = async () => {
@@ -293,6 +376,7 @@ export default function App() {
     setState((prev) => {
       const next: GameState = {
         ...prev,
+        hasRoyalSeal: prev.hasRoyalSeal || Boolean(res.grantsRoyalSeal),
         resources: { ...prev.resources, gold: Number((prev.resources.gold + res.goldEarned).toFixed(2)) },
       };
       saveGameState(next);
@@ -309,7 +393,7 @@ export default function App() {
     }
     setState(nextState);
     saveGameState(nextState);
-    showToast('سبک حکومت‌داری برای این عصر تثبیت شد.', 'gold');
+    showToast('شیوه حکمرانی این عصر ثبت شد.', 'gold');
   };
 
   const handleResolveDilemma = (dilemmaId: string, optionId: string) => {
@@ -323,11 +407,95 @@ export default function App() {
     showToast(outcomeText, 'gold');
   };
 
+  const handleUnlockCommander = (commanderId: string) => {
+    const { nextState, error } = unlockCommander(state, commanderId);
+    if (error) {
+      showToast(error, 'error');
+      return;
+    }
+    setState(nextState);
+    saveGameState(nextState);
+    showToast('سردار تخصصی جدید به سپاه شما پیوست!', 'gold');
+  };
+
+  const handleAppointCommander = (slot: 'attack' | 'defense', commanderId: string | null) => {
+    const { nextState, error } = appointCommander(state, slot, commanderId);
+    if (error) {
+      showToast(error, 'error');
+      return;
+    }
+    setState(nextState);
+    saveGameState(nextState);
+    showToast(
+      commanderId ? (slot === 'attack' ? 'سردار حمله منصوب شد!' : 'سردار دفاع شهر منصوب شد!') : 'سردار برکنار شد.',
+      'success'
+    );
+  };
+
+  const handleClaimMainQuest = () => {
+    const { nextState, claimedChapter, error } = claimMainQuestChapter(state);
+    if (error || !claimedChapter) {
+      showToast(error || 'خطا در دریافت جایزه ماموریت.', 'error');
+      return;
+    }
+    soundEngine.playSfx('level_up');
+    setState(nextState);
+    saveGameState(nextState);
+    showToast(
+      `فصل ${claimedChapter.chapter.toLocaleString('fa-IR')} تکمیل شد! +${claimedChapter.rewards.resources.gold.toLocaleString('fa-IR')} طلا، ${claimedChapter.rewards.equipmentName} و +${claimedChapter.rewards.commanderXpBooks.toLocaleString('fa-IR')} کتاب تجربه دریافت شد.`,
+      'gold'
+    );
+  };
+
+  const handleUpgradeCommanderWithBooks = (commanderId: string) => {
+    const { nextState, newLevel, error } = upgradeCommanderWithBooks(state, commanderId);
+    if (error) {
+      showToast(error, 'error');
+      return;
+    }
+    soundEngine.playSfx('level_up');
+    setState(nextState);
+    saveGameState(nextState);
+    showToast(`سطح تجربه سردار به ${(newLevel || 1).toLocaleString('fa-IR')} ارتقا یافت! (+۲٪ قدرت تخصصی)`, 'gold');
+  };
+
+  const handlePerformPrestige = () => {
+    const { nextState, error } = performPrestige(state);
+    if (error) {
+      showToast(error, 'error');
+      return;
+    }
+    setState(nextState);
+    saveGameState(nextState);
+    setActiveScreen(null);
+    showToast('تاج‌گذاری مجدد (Prestige) انجام شد! نشان سلطنتی دائمی دریافت کردید.', 'gold');
+  };
+
+  const handleClaimWeeklyLeaderboard = () => {
+    const { nextState, goldEarned, error } = claimWeeklyLeaderboardReward(state);
+    if (error) {
+      showToast(error, 'error');
+      return;
+    }
+    setState(nextState);
+    saveGameState(nextState);
+    showToast(`پاداش هفتگی دریافت شد: +${goldEarned.toLocaleString('fa-IR')} سکه طلا!`, 'gold');
+  };
+
   const handleLaunchBattle = (stage: CampaignStage) => {
     const { nextState, report } = resolveCampaignBattle(state, stage);
     setState(nextState);
     saveGameState(nextState);
+    setActiveScreen(null);
     setActiveBattleReport(report);
+  };
+
+  const handleAcknowledgeTutorial = () => {
+    const { nextState, reward } = claimTutorialStep(state);
+    setState(nextState);
+    saveGameState(nextState);
+    if (reward) showToast('پاداش آموزش دریافت شد و مرحله بعدی فعال گردید!', 'gold');
+    if (nextState.tutorialCompleted) setShowTutorialOverlay(false);
   };
 
   const handleResyncClock = async () => {
@@ -341,109 +509,225 @@ export default function App() {
 
   const era = ERAS[state.era];
   const season = SEASONS[getCurrentSeason(state)];
+  const dayNight = getDayNightStatus(state);
   const hourly = getHourlyProduction(state);
   const caps = getResourceStorageCaps(state);
 
+  const currentTutStep = !state.tutorialCompleted ? TUTORIAL_STEPS[state.tutorialStepIndex] : undefined;
+  const tutReady = isCurrentTutorialStepReady(state);
+  const activeQuest = getActiveMainQuestProgress(state);
+  const doneObjectivesCount = activeQuest.objectives.filter((o) => o.done).length;
+
+  const interiorTitle: Record<Exclude<InteriorScreen, null>, string> = {
+    building_upgrade: inspectedBuilding ? BUILDINGS[inspectedBuilding].name : 'ساختمان',
+    barracks: 'پادگان‌های آموزش و تقسیم لشکر',
+    academy: 'دانش‌سرا (تحقیقات نظامی و اقتصادی)',
+    market: 'بازار بزرگ و خزانه طلا',
+    court: 'دیوان‌خانه و تالار ۸۰ سردار تخصصی',
+    infirmary: 'طبیب‌خانه سلطنتی',
+    campaign: '۴۰ چالش تاریخی امپراتوری پارس',
+    quests: 'مسیر ماموریت‌های اصلی امپراتوری (تا ارگ سطح ۴۰)',
+    leaderboard: 'تالار افتخارات ۵۰ فرمانروای برتر',
+  };
+
+  const selectedDef = inspectedBuilding ? BUILDINGS[inspectedBuilding] : null;
+  const selectedLv = inspectedBuilding ? state.buildings[inspectedBuilding] || 0 : 0;
+  const nextLv = selectedLv + 1;
+  const isMaxLevel = selectedDef ? selectedLv >= selectedDef.maxLevel : false;
+  const nextCost =
+    inspectedBuilding && !isMaxLevel ? getBuildingUpgradeCost(inspectedBuilding, nextLv, season.modifiers.buildCostMult) : null;
+  const buildSpeedMult = (1 + state.buildings.citadel * 0.02) * season.modifiers.miningAndBuildSpeedMult;
+  const nextTimeSec = inspectedBuilding && !isMaxLevel ? getBuildingUpgradeTimeSec(inspectedBuilding, nextLv, buildSpeedMult) : 0;
+  const citadelPrereqs = inspectedBuilding === 'citadel' && !isMaxLevel ? getCitadelPrerequisites(nextLv) : [];
+  const nextCitadelEra = inspectedBuilding === 'citadel' && !isMaxLevel ? getEraForCitadelLevel(nextLv) : state.era;
+  const triggersEraChange = inspectedBuilding === 'citadel' && !isMaxLevel && nextCitadelEra > state.era;
+  const meetsPrereqs =
+    inspectedBuilding && selectedDef
+      ? state.buildings.citadel >= selectedDef.unlockCitadelLevel &&
+        (inspectedBuilding === 'citadel' || nextLv <= state.buildings.citadel) &&
+        citadelPrereqs.every((r) => (state.buildings[r.buildingId] || 0) >= r.level)
+      : false;
+  const canAffordUpgrade = nextCost ? canAfford(state.resources, nextCost) : false;
+
   return (
-    <div className="min-h-[100dvh] w-full bg-[#05070B] flex justify-center overflow-x-hidden">
-      {/* 9:16 Portrait Mobile Shell (Android Capacitor Ready) */}
-      <div className="w-full max-w-[430px] min-h-[100dvh] bg-obsidian-950 relative flex flex-col border-x border-gold-500/20 shadow-[0_0_60px_rgba(0,0,0,0.9)]">
-        {/* TOP PERSIAN ROYAL HUD */}
-        <header className="sticky top-0 z-30 bg-obsidian-950/95 backdrop-blur-md border-b border-gold-500/30 px-3 pt-2.5 pb-2 space-y-2">
-          {/* Era King + Season 72h Status Row */}
-          <div className="flex items-center justify-between gap-2">
+    <div className="w-screen h-[100dvh] bg-[#070A10] text-ivory flex flex-col overflow-hidden select-none">
+      {/* ===== LANDSCAPE 16:9 TOP COMMAND BAR ===== */}
+      <header className="z-30 shrink-0 bg-obsidian-950/95 backdrop-blur-md border-b border-gold-500/35 px-2.5 py-1.5 flex items-center justify-between gap-2 overflow-x-auto">
+        <button type="button" onClick={() => setActiveScreen('court')} className="flex items-center gap-2 shrink-0 text-right hover:brightness-110">
+          <img src={era.kingImage} alt={era.kingName} className="w-9 h-9 rounded-xl object-cover border-2 border-gold-400 shadow-gold-sm shrink-0" />
+          <div>
+            <div className="text-xs font-black text-gold-300 leading-tight flex items-center gap-1">
+              <span>{era.name}</span>
+              {state.prestigeLevel > 0 && (
+                <span className="px-1 rounded bg-lapis-500/30 border border-lapis-400/50 text-[10px] text-lapis-400 flex items-center gap-0.5">
+                  <Award className="w-2.5 h-2.5" />
+                  {state.prestigeLevel.toLocaleString('fa-IR')}
+                </span>
+              )}
+            </div>
+            <div className="text-[10px] text-parchment tabular-nums">
+              ارگ {state.buildings.citadel.toLocaleString('fa-IR')} / ۴۰ · {era.kingName}
+            </div>
+          </div>
+        </button>
+
+        {/* 5 Resources */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {(['food', 'wood', 'stone', 'iron', 'gold'] as ResourceKey[]).map((key) => {
+            const meta = RESOURCE_META[key];
+            const val = state.resources[key];
+            const rate = hourly[key];
+            const nearCap = key !== 'gold' && val >= caps[key] * 0.95;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveScreen('market')}
+                className={`rounded-lg px-2 py-1 border text-center tabular-nums min-w-[66px] ${
+                  key === 'gold' ? 'bg-gold-500/20 border-gold-400/60' : nearCap ? 'bg-amber-950/45 border-amber-500/45' : 'bg-obsidian-900/90 border-slate-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="font-bold" style={{ color: meta.color }}>{meta.name}</span>
+                  <span className="text-[9px] text-parchment">+{key === 'gold' ? rate.toLocaleString('fa-IR') : formatPersianNumber(rate)}</span>
+                </div>
+                <div className="text-xs font-black text-ivory leading-tight">
+                  {key === 'gold' ? val.toLocaleString('fa-IR') : formatPersianNumber(val)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Builders + Day/Night + Knight + Leaderboard */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowBuilderModal(true)}
+            className="rounded-lg bg-obsidian-900 border border-gold-500/35 px-2 py-1 flex items-center gap-1.5 hover:border-gold-400"
+          >
+            <Hammer className="w-3.5 h-3.5 text-amber-400" />
+            <div className="text-right leading-tight tabular-nums">
+              <div className="text-[10px] font-extrabold text-ivory">
+                کارگر: {(state.builderCount - state.buildQueues.length).toLocaleString('fa-IR')}/{state.builderCount.toLocaleString('fa-IR')}
+              </div>
+              <div className="text-[9px] text-gold-300">{state.builderCount === 1 ? 'آزادسازی دوم' : '۲ کارگر فعال'}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveScreen('court')}
+            title={`فصل ${season.name} (باقی‌مانده حضور فعال: ${formatDuration(state.seasonRemainingSec)}) · روز ${formatDuration(dayNight.dayDurationSec)} / شب ${formatDuration(dayNight.nightDurationSec)}`}
+            className="rounded-lg bg-obsidian-900 border border-gold-500/30 px-2 py-1 flex items-center gap-1.5"
+          >
+            {dayNight.phase === 'day' ? <Sun className="w-4 h-4 text-amber-300 shrink-0" /> : <Moon className="w-4 h-4 text-sky-300 shrink-0" />}
+            <div className="text-right leading-tight tabular-nums">
+              <div className="text-[10px] font-extrabold" style={{ color: season.badgeColor }}>
+                {season.name} ({formatDuration(state.seasonRemainingSec)}) · {dayNight.phase === 'day' ? 'روز' : 'شب'}
+              </div>
+              <div className="text-[9px] text-parchment">{formatDuration(dayNight.remainingSec)}</div>
+            </div>
+          </button>
+
+          {!state.tutorialCompleted && (
             <button
               type="button"
-              onClick={() => setActiveTab('court')}
-              className="flex items-center gap-2 min-w-0 text-right"
+              onClick={() => setShowTutorialOverlay(true)}
+              className={`rounded-lg px-2 py-1 border flex items-center gap-1.5 ${
+                tutReady ? 'bg-emerald-900/60 border-emerald-400 text-emerald-200 animate-pulse' : 'bg-obsidian-900 border-gold-400/50 text-gold-300'
+              }`}
             >
-              <img
-                src={era.kingImage}
-                alt={era.kingName}
-                className="w-9 h-9 rounded-lg object-cover border border-gold-400/70 shrink-0"
-              />
-              <div className="min-w-0">
-                <h1 className="text-sm font-black text-gold-300 leading-tight truncate">
-                  شاهنشاه · {era.name}
-                </h1>
-                <div className="text-[11px] text-parchment truncate">
-                  ارگ {state.buildings.citadel.toLocaleString('fa-IR')} · {era.kingName}
-                </div>
-              </div>
+              <img src="./assets/knight/royal_knight.png" alt="راهنما" className="w-6 h-6 rounded-md object-cover border border-gold-400" />
+              <span className="text-[10px] font-black hidden sm:inline">{tutReady ? 'جایزه آموزش!' : 'راهنما'}</span>
             </button>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('court')}
-              className="rounded-lg bg-obsidian-900 border border-gold-500/30 px-2.5 py-1 text-left shrink-0"
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playSfx('ui_click');
+              setActiveScreen('leaderboard');
+            }}
+            className="p-2 rounded-lg bg-obsidian-900 border border-gold-500/35 text-gold-300 hover:border-gold-300"
+            title="تالار افتخارات ۵۰ فرمانروای برتر"
+          >
+            <Trophy className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => soundEngine.toggleMute()}
+            className={`p-2 rounded-lg border transition-colors ${
+              audioMuted
+                ? 'bg-obsidian-900 border-slate-700 text-slate-400 hover:text-ivory'
+                : 'bg-gold-500/20 border-gold-400/60 text-gold-300 hover:border-gold-300'
+            }`}
+            title={audioMuted ? 'وصل صدای بازی و موسیقی عصر' : 'قطع صدای بازی'}
+            aria-label={audioMuted ? 'وصل صدا' : 'قطع صدا'}
+          >
+            {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* ===== MAIN FULL-BLEED FREE-PAN LIVING VILLAGE STAGE ===== */}
+      <div className="relative flex-1 overflow-hidden">
+        <CastleView state={state} onSelectBuilding={handleSelectVillageBuilding} onInspectRaid={() => setShowRaidModal(true)} />
+
+        {/* FLOATING ACTIVE MAIN QUEST TRACKER (TOP-LEFT OF VILLAGE VIEW) */}
+        {activeQuest.chapter && (
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playSfx('ui_click');
+              setActiveScreen('quests');
+            }}
+            className={`absolute top-3 left-3 z-20 rounded-xl px-3 py-2 border backdrop-blur-md shadow-xl flex items-center gap-2.5 text-right max-w-[260px] transition-all hover:brightness-110 ${
+              activeQuest.allCompleted
+                ? 'bg-emerald-950/92 border-emerald-400 animate-pulse'
+                : 'bg-obsidian-950/86 border-gold-400/50'
+            }`}
+          >
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                activeQuest.allCompleted
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
+                  : 'bg-gold-500/20 border-gold-400/50 text-gold-300'
+              }`}
             >
-              <div className="text-[11px] font-extrabold" style={{ color: season.badgeColor }}>
-                فصل {season.name}
+              <ScrollText className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tabular-nums">
+                <span className={activeQuest.allCompleted ? 'text-emerald-300' : 'text-gold-300'}>
+                  {activeQuest.allCompleted
+                    ? 'جایزه فصل آماده دریافت!'
+                    : `فصل ${activeQuest.chapter.chapter.toLocaleString('fa-IR')} از ۴۰`}
+                </span>
+                <span className="text-parchment">
+                  {doneObjectivesCount.toLocaleString('fa-IR')}/{activeQuest.objectives.length.toLocaleString('fa-IR')}
+                </span>
               </div>
-              <div className="text-[10px] text-parchment tabular-nums flex items-center gap-1">
-                <Clock className="w-2.5 h-2.5" />
-                {formatDuration(state.seasonRemainingSec)}
-              </div>
-            </button>
-          </div>
+              <div className="text-[11px] font-black text-ivory truncate">{activeQuest.chapter.title}</div>
+            </div>
+          </button>
+        )}
 
-          {/* 5 Resources Compact Bar */}
-          <div className="grid grid-cols-5 gap-1">
-            {(['food', 'wood', 'stone', 'iron', 'gold'] as ResourceKey[]).map((key) => {
-              const meta = RESOURCE_META[key];
-              const val = state.resources[key];
-              const rate = hourly[key];
-              const nearCap = key !== 'gold' && val >= caps[key] * 0.95;
-              return (
-                <div
-                  key={key}
-                  className={`rounded-lg px-1.5 py-1 border text-center tabular-nums ${
-                    key === 'gold'
-                      ? 'bg-gold-500/15 border-gold-400/50'
-                      : nearCap
-                        ? 'bg-amber-950/40 border-amber-500/40'
-                        : 'bg-obsidian-900/90 border-slate-800'
-                  }`}
-                >
-                  <div className="text-[10px] font-bold leading-none" style={{ color: meta.color }}>
-                    {meta.name}
-                  </div>
-                  <div className="text-xs font-extrabold text-ivory mt-0.5 leading-tight">
-                    {key === 'gold' ? val.toLocaleString('fa-IR') : formatPersianNumber(val)}
-                  </div>
-                  <div className="text-[9px] text-parchment leading-none mt-0.5">
-                    +{key === 'gold' ? rate.toLocaleString('fa-IR') : formatPersianNumber(rate)}/س
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </header>
-
-        {/* Offline Earnings Summary Strip */}
         {offlineBannerSec >= 15 && (
-          <div className="mx-3 mt-2 rounded-xl bg-lapis-600/25 border border-lapis-400/45 px-3 py-2 flex items-center justify-between text-xs">
-            <span className="text-ivory">
-              پیشرفت آفلاین ({formatDuration(offlineBannerSec)}) با موفقیت محاسبه و اعمال شد.
-            </span>
-            <button
-              type="button"
-              onClick={() => setOfflineBannerSec(0)}
-              className="text-gold-300 font-bold mr-2"
-            >
-              تأیید
-            </button>
+          <div className="absolute top-3 right-3 z-30 rounded-xl bg-lapis-600/90 border border-lapis-400 px-3 py-2 flex items-center gap-3 text-xs shadow-xl">
+            <span className="text-ivory font-bold">پیشرفت آفلاین ({formatDuration(offlineBannerSec)}) محاسبه شد (بدون حمله غارتگران).</span>
+            <button type="button" onClick={() => setOfflineBannerSec(0)} className="text-gold-300 font-black">تأیید</button>
           </div>
         )}
 
-        {/* Toast Notification */}
         <AnimatePresence>
           {toast && (
             <motion.div
-              initial={{ opacity: 0, y: -12 }}
+              initial={{ opacity: 0, y: -14 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              className={`fixed top-24 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-[390px] rounded-xl px-3.5 py-2.5 text-xs font-bold shadow-xl border ${
+              exit={{ opacity: 0, y: -14 }}
+              className={`absolute top-3 left-1/2 -translate-x-1/2 z-50 rounded-xl px-4 py-2 text-xs font-extrabold shadow-2xl border whitespace-nowrap max-w-[90vw] truncate ${
                 toast.tone === 'error'
                   ? 'bg-red-950/95 border-crimson-400 text-red-100'
                   : toast.tone === 'success'
@@ -456,320 +740,435 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* MAIN SCROLLABLE GAME VIEWPORT */}
-        <main ref={mainScrollRef} className="flex-1 overflow-y-auto px-3 pt-3 pb-24">
-          {activeTab === 'castle' && (
-            <CastleView
-              state={state}
-              onUpgradeBuilding={handleUpgradeBuilding}
-              onOpenBuildingScreen={handleOpenBuildingScreen}
-              onInspectRaid={() => setShowRaidModal(true)}
-            />
-          )}
-
-          {activeTab === 'army' && (
-            <div className="space-y-3">
-              {/* Sub-navigation inside Army & Economy */}
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-obsidian-900 border border-gold-500/25">
-                {[
-                  { id: 'barracks' as ArmySubTab, label: 'پادگان', icon: Swords },
-                  { id: 'armory' as ArmySubTab, label: 'اسلحه', icon: Wrench },
-                  { id: 'infirmary' as ArmySubTab, label: 'طبیب‌خانه', icon: HeartPulse },
-                  { id: 'market' as ArmySubTab, label: 'بازار', icon: Scale },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  const active = armySubTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setArmySubTab(item.id)}
-                      className={`py-2 px-1 rounded-lg text-[11px] font-bold flex flex-col items-center gap-1 ${
-                        active
-                          ? 'bg-gold-500/25 text-gold-300 border border-gold-400/50'
-                          : 'text-parchment'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {armySubTab === 'barracks' && (
-                <BarracksModal
-                  state={state}
-                  onTrainTroop={handleTrainTroop}
-                  onSplitSquad={handleSplitSquad}
-                  onOpenArmory={() => setArmySubTab('armory')}
-                />
-              )}
-              {armySubTab === 'armory' && (
-                <ArmoryModal state={state} onCraftWeapon={handleCraftWeapon} />
-              )}
-              {armySubTab === 'infirmary' && (
-                <InfirmaryModal state={state} onHealTroop={handleHealTroop} />
-              )}
-              {armySubTab === 'market' && (
-                <MarketModal
-                  state={state}
-                  onTrade={handleTrade}
-                  onWatchRewardedAd={handleWatchRewardedAd}
-                  onBuyGoldPack={handleBuyGoldPack}
-                  busyPayment={busyPayment}
-                />
-              )}
-            </div>
-          )}
-
-          {activeTab === 'academy' && (
-            <AcademyModal state={state} onStartResearch={handleStartResearch} />
-          )}
-
-          {activeTab === 'court' && (
-            <CourtModal
-              state={state}
-              onChooseGovernance={handleChooseGovernance}
-              onResolveDilemma={handleResolveDilemma}
-            />
-          )}
-
-          {activeTab === 'campaign' && (
-            <CampaignMap
-              state={state}
-              onLaunchBattle={handleLaunchBattle}
-              onSplitSquad={handleSplitSquad}
-            />
-          )}
-        </main>
-
-        {/* MOBILE-FIRST 5-TAB BOTTOM NAVIGATION */}
-        <nav className="fixed bottom-0 z-30 w-full max-w-[430px] bg-obsidian-950/95 backdrop-blur-md border-t border-gold-500/35 px-1.5 py-2 grid grid-cols-5 gap-1">
+        {/* FLOATING LANDSCAPE BOTTOM-RIGHT QUICK DOCK (No Armory, No Wall Traps) */}
+        <nav className="absolute bottom-3 right-3 z-30 persian-panel rounded-2xl p-1.5 flex items-center gap-1">
           {[
-            { id: 'castle' as MainTab, label: 'قلعه', icon: Castle },
-            { id: 'army' as MainTab, label: 'ارتش و سلاح', icon: Swords },
-            { id: 'academy' as MainTab, label: 'دانش‌سرا', icon: BookOpen },
-            { id: 'court' as MainTab, label: 'دیوان‌خانه', icon: Crown },
-            { id: 'campaign' as MainTab, label: 'نبرد و تاریخ', icon: Flag },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            const hasAlert =
-              (tab.id === 'court' && Boolean(state.activeDilemmaId)) ||
-              (tab.id === 'castle' && Boolean(state.incomingRaid));
+            { id: null as InteriorScreen, label: 'دهکده', icon: Castle, badge: false },
+            { id: 'quests' as InteriorScreen, label: 'ماموریت‌ها', icon: ScrollText, badge: activeQuest.allCompleted },
+            { id: 'barracks' as InteriorScreen, label: 'ارتش', icon: Swords, badge: false },
+            { id: 'academy' as InteriorScreen, label: 'دانش‌سرا', icon: BookOpen, badge: false },
+            { id: 'court' as InteriorScreen, label: 'دیوان‌خانه', icon: Crown, badge: false },
+            { id: 'market' as InteriorScreen, label: 'بازار', icon: Scale, badge: false },
+            { id: 'infirmary' as InteriorScreen, label: 'طبیب‌خانه', icon: HeartPulse, badge: false },
+            { id: 'campaign' as InteriorScreen, label: '۴۰ چالش', icon: Flag, badge: false },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeScreen === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.label}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
-                  active
-                    ? 'bg-gradient-to-b from-gold-500/25 to-gold-700/15 text-gold-300 border border-gold-400/50'
-                    : 'text-parchment hover:text-ivory'
+                onClick={() => {
+                  soundEngine.playSfx('ui_click');
+                  setActiveScreen(item.id);
+                }}
+                className={`relative px-2.5 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors min-w-[54px] ${
+                  active ? 'bg-gradient-to-b from-gold-500/30 to-gold-700/20 text-gold-300 border border-gold-400/60' : 'text-parchment hover:text-ivory hover:bg-obsidian-900/70'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span className="text-[10px] font-extrabold leading-none truncate">{tab.label}</span>
-                {hasAlert && (
-                  <span className="absolute top-1 left-2 w-2 h-2 rounded-full bg-crimson-500" />
+                {item.badge && (
+                  <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping" />
                 )}
+                <Icon className="w-4 h-4" />
+                <span className="text-[9.5px] font-extrabold leading-none whitespace-nowrap">{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* ANIMATED 10-SECOND BATTLE SIMULATOR OVERLAY */}
-        {activeBattleReport && (
-          <BattleSimulator
-            report={activeBattleReport}
-            onClose={() => setActiveBattleReport(null)}
-          />
-        )}
-
-        {/* INCOMING RAID INSPECTION MODAL */}
+        {/* DEDICATED BUILDING INTERIOR MODAL */}
         <AnimatePresence>
-          {showRaidModal && state.incomingRaid && (
+          {activeScreen && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-              onClick={() => setShowRaidModal(false)}
+              className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
+              onClick={() => setActiveScreen(null)}
             >
               <motion.div
+                initial={{ scale: 0.96, y: 12 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.96, y: 12 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-[390px] persian-panel rounded-2xl p-4 space-y-3 border-crimson-500/70"
+                className="w-full max-w-5xl max-h-[88dvh] persian-panel rounded-2xl flex flex-col overflow-hidden border-gold-400/55"
               >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black text-red-300 flex items-center gap-2">
-                    <ShieldAlert className="w-5 h-5" />
-                    شبیخون نزدیک: {state.incomingRaid.raiderName}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowRaidModal(false)}
-                    className="p-1 rounded-lg bg-obsidian-800 text-parchment"
-                  >
+                <div className="shrink-0 px-4 py-2.5 bg-obsidian-950/90 border-b border-gold-500/30 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-sm sm:text-base font-black text-gold-300">{interiorTitle[activeScreen]}</h2>
+                    {inspectedBuilding &&
+                      activeScreen !== 'building_upgrade' &&
+                      activeScreen !== 'campaign' &&
+                      activeScreen !== 'quests' &&
+                      activeScreen !== 'leaderboard' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveScreen('building_upgrade')}
+                          className="px-2.5 py-1 rounded-lg bg-gold-500/20 border border-gold-400/50 text-[11px] font-extrabold text-gold-300 flex items-center gap-1 hover:bg-gold-500/30"
+                        >
+                          <ArrowUpCircle className="w-3.5 h-3.5" />
+                          <span>ارتقای {BUILDINGS[inspectedBuilding].name}</span>
+                        </button>
+                      )}
+                  </div>
+                  <button type="button" onClick={() => setActiveScreen(null)} className="p-1.5 rounded-lg bg-obsidian-850 hover:bg-obsidian-800 text-parchment hover:text-ivory">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <p className="text-xs text-parchment leading-relaxed">
-                  در صورت شکست پادگان دفاعی شهر، منابع محافظت‌نشده غارت شده، سربازان اضافه بر ظرفیت طبیب‌خانه کشته می‌شوند و{' '}
-                  <strong className="text-red-300">یک ساختمان غیراز ارگ مرکزی ۱ سطح کاهش می‌یابد!</strong>
-                </p>
-                <div className="rounded-xl bg-obsidian-950 p-3 space-y-1 text-xs tabular-nums">
-                  <div className="flex justify-between">
-                    <span className="text-parchment">زمان رسیدن دشمن:</span>
-                    <span className="font-bold text-red-300">
-                      {formatDuration(state.incomingRaid.remainingSec)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-parchment">قدرت تخمینی مهاجمان:</span>
-                    <span className="font-bold text-ivory">
-                      {formatPersianNumber(state.incomingRaid.attackPower)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-parchment">پاداش پیروزی:</span>
-                    <span className="font-bold text-gold-300">
-                      +{state.incomingRaid.rewardGold.toLocaleString('fa-IR')} طلا و غنیمت
-                    </span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowRaidModal(false);
-                      setActiveTab('army');
-                      setArmySubTab('barracks');
-                    }}
-                    className="persian-lapis-btn py-2.5 rounded-xl text-xs font-extrabold"
-                  >
-                    تقویت پادگان دفاعی
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = triggerImmediateRaidStrike(state, Date.now());
-                      setState(next);
-                      saveGameState(next);
-                      setShowRaidModal(false);
-                    }}
-                    className="persian-crimson-btn py-2.5 rounded-xl text-xs font-extrabold"
-                  >
-                    مقابله فوری اکنون
-                  </button>
+
+                <div className="flex-1 overflow-y-auto p-3.5">
+                  {activeScreen === 'building_upgrade' && inspectedBuilding && selectedDef && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-3.5">
+                          <img src={getBuildingArtwork(inspectedBuilding, state.era)} alt={selectedDef.name} className="w-24 h-24 rounded-2xl object-contain bg-obsidian-900/70 p-1 border border-gold-400/50 shrink-0" />
+                          <div>
+                            <h3 className="text-lg font-black text-gold-300">{selectedDef.name}</h3>
+                            <div className="text-xs font-bold text-ivory mt-0.5 tabular-nums">
+                              سطح فعلی: {selectedLv.toLocaleString('fa-IR')} از {selectedDef.maxLevel.toLocaleString('fa-IR')}
+                            </div>
+                            <p className="text-xs text-parchment mt-1.5 leading-relaxed">{selectedDef.description}</p>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-obsidian-950/90 border border-gold-500/30 p-3 flex items-start gap-2">
+                          <Sparkles className="w-4 h-4 text-gold-400 shrink-0 mt-0.5" />
+                          <div className="text-xs text-ivory">
+                            <span className="font-bold text-gold-300">مزیت دائمی هر سطح: </span>
+                            {selectedDef.passiveBuffLabel}
+                          </div>
+                        </div>
+
+                        {triggersEraChange && (
+                          <div className="rounded-xl border border-gold-400/70 bg-gradient-to-l from-gold-600/20 via-obsidian-950 to-lapis-600/20 p-3 space-y-2">
+                            <div className="text-xs font-black text-gold-300 flex items-center gap-1.5">
+                              <Crown className="w-4 h-4" /> پیش‌نمایش عصر جدید: {ERAS[nextCitadelEra].name}
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <img src={ERAS[nextCitadelEra].kingImage} alt={ERAS[nextCitadelEra].kingName} className="w-12 h-12 rounded-lg object-cover border border-gold-400" />
+                              <div className="text-xs">
+                                <div className="font-bold text-ivory">پادشاه: {ERAS[nextCitadelEra].kingName}</div>
+                                <div className="text-parchment">{ERAS[nextCitadelEra].kingTitle}</div>
+                              </div>
+                            </div>
+                            <ul className="text-[11px] text-ivory/90 list-disc list-inside space-y-0.5">
+                              {ERAS[nextCitadelEra].unlockSummary.map((u) => <li key={u}>{u}</li>)}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col justify-between gap-3">
+                        {!isMaxLevel && nextCost ? (
+                          <div className="space-y-3">
+                            {(citadelPrereqs.length > 0 || (inspectedBuilding !== 'citadel' && nextLv > state.buildings.citadel)) && (
+                              <div className="rounded-xl bg-obsidian-950/80 border border-slate-700/60 p-3 space-y-1.5 text-xs max-h-44 overflow-y-auto">
+                                <div className="font-bold text-gold-300">
+                                  {inspectedBuilding === 'citadel' && nextLv === MAX_CITADEL_LEVEL
+                                    ? 'چالش سطح نهایی ۴۰: تمامی ۲۰ ساختمان باید حداکثر (۳۹) باشند!'
+                                    : `پیش‌نیاز ویژه ارتقا به سطح ${nextLv.toLocaleString('fa-IR')}:`}
+                                </div>
+                                {inspectedBuilding !== 'citadel' && nextLv > state.buildings.citadel && (
+                                  <div className="flex justify-between text-red-300">
+                                    <span className="flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> ارگ مرکزی سطح {nextLv.toLocaleString('fa-IR')}</span>
+                                    <span>فعلی: {state.buildings.citadel.toLocaleString('fa-IR')}</span>
+                                  </div>
+                                )}
+                                {citadelPrereqs.map((r) => {
+                                  const ok = (state.buildings[r.buildingId] || 0) >= r.level;
+                                  return (
+                                    <div key={r.buildingId} className={`flex justify-between ${ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                                      <span className="flex items-center gap-1">
+                                        {ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                                        {BUILDINGS[r.buildingId].name} سطح {r.level.toLocaleString('fa-IR')}
+                                      </span>
+                                      <span>فعلی: {(state.buildings[r.buildingId] || 0).toLocaleString('fa-IR')}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2">
+                              {(['food', 'wood', 'stone', 'iron', 'gold'] as ResourceKey[])
+                                .filter((k) => nextCost[k] > 0)
+                                .map((k) => {
+                                  const ok = state.resources[k] >= nextCost[k];
+                                  return (
+                                    <div key={k} className={`rounded-lg px-3 py-2 border flex items-center justify-between text-xs ${ok ? 'bg-obsidian-950 border-slate-700 text-ivory' : 'bg-red-950/35 border-red-500/45 text-red-300'}`}>
+                                      <span style={{ color: RESOURCE_META[k].color }}>{RESOURCE_META[k].name}</span>
+                                      <span className="font-bold tabular-nums">{formatPersianNumber(nextCost[k])}</span>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+
+                            <div className="flex items-center justify-between text-xs text-parchment px-1">
+                              <span className="flex items-center gap-1.5"><Clock className="w-4 h-4 text-gold-400" /> مدت ساخت:</span>
+                              <span className="font-extrabold text-ivory tabular-nums">{formatDuration(nextTimeSec)}</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={!meetsPrereqs || !canAffordUpgrade || state.buildQueues.length >= state.builderCount}
+                              onClick={() => handleUpgradeBuilding(inspectedBuilding)}
+                              className="persian-gold-btn w-full py-3 rounded-xl text-sm font-black flex items-center justify-center gap-2"
+                            >
+                              <ArrowUpCircle className="w-4 h-4" />
+                              <span>
+                                {state.buildQueues.length >= state.builderCount
+                                  ? 'همه کارگران ساختمانی مشغولند'
+                                  : selectedLv === 0
+                                    ? `ساخت ${selectedDef.name}`
+                                    : `ارتقا به سطح ${nextLv.toLocaleString('fa-IR')}`}
+                              </span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/45 p-4 text-center text-sm font-bold text-emerald-300">
+                            این ساختمان به حداکثر سطح (۴۰) رسیده است!
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeScreen === 'barracks' && (
+                    <BarracksModal
+                      state={state}
+                      initialCategory={barracksCategory}
+                      onTrainTroop={handleTrainTroop}
+                      onSplitSquad={handleSplitSquad}
+                    />
+                  )}
+                  {activeScreen === 'academy' && <AcademyModal state={state} onStartResearch={handleStartResearch} />}
+                  {activeScreen === 'market' && (
+                    <MarketModal
+                      state={state}
+                      onTrade={handleTrade}
+                      onWatchRewardedAd={handleWatchRewardedAd}
+                      onBuyGoldPack={handleBuyGoldPack}
+                      busyPayment={busyPayment}
+                    />
+                  )}
+                  {activeScreen === 'court' && (
+                    <CourtModal
+                      state={state}
+                      onChooseGovernance={handleChooseGovernance}
+                      onResolveDilemma={handleResolveDilemma}
+                      onUnlockCommander={handleUnlockCommander}
+                      onAppointCommander={handleAppointCommander}
+                      onUpgradeCommander={handleUpgradeCommanderWithBooks}
+                      onPerformPrestige={handlePerformPrestige}
+                    />
+                  )}
+                  {activeScreen === 'infirmary' && <InfirmaryModal state={state} onHealTroop={handleHealTroop} />}
+                  {activeScreen === 'campaign' && (
+                    <CampaignMap state={state} onLaunchBattle={handleLaunchBattle} onSplitSquad={handleSplitSquad} />
+                  )}
+                  {activeScreen === 'quests' && (
+                    <MainQuestsModal
+                      state={state}
+                      onClaimChapter={handleClaimMainQuest}
+                      onUpgradeCommander={handleUpgradeCommanderWithBooks}
+                    />
+                  )}
+                  {activeScreen === 'leaderboard' && (
+                    <LeaderboardModal state={state} onClaimWeeklyReward={handleClaimWeeklyLeaderboard} />
+                  )}
                 </div>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* RAID RESULT REPORT MODAL (deferred while Battle Simulator is open) */}
-        {state.lastRaidReport && !activeBattleReport && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="w-full max-w-[390px] persian-panel rounded-2xl p-4 space-y-3 border-gold-400/60">
-              <h3
-                className={`text-base font-black ${
-                  state.lastRaidReport.victory ? 'text-emerald-300' : 'text-red-300'
-                }`}
-              >
-                {state.lastRaidReport.victory
-                  ? `پیروزی در دفاع برابر ${state.lastRaidReport.raiderName}!`
-                  : `شکست در برابر شبیخون ${state.lastRaidReport.raiderName}`}
-              </h3>
-              <div className="text-xs text-parchment space-y-1.5 tabular-nums">
-                <div>
-                  تلفات پادگان: {state.lastRaidReport.troopsLost.toLocaleString('fa-IR')} نفر (انتقال به طبیب‌خانه:{' '}
-                  {state.lastRaidReport.troopsSavedToInfirmary.toLocaleString('fa-IR')})
-                </div>
-                {state.lastRaidReport.victory && state.lastRaidReport.rewardsEarned && (
-                  <div className="text-gold-300 font-bold">
-                    غنیمت دریافتی: +{state.lastRaidReport.rewardsEarned.gold?.toLocaleString('fa-IR')} طلا و منابع!
-                  </div>
-                )}
-                {!state.lastRaidReport.victory && state.lastRaidReport.deLeveledBuilding && (
-                  <div className="rounded-lg bg-red-950/60 border border-crimson-500/60 p-2 text-red-200 font-bold">
-                    تخریب نبرد: {BUILDINGS[state.lastRaidReport.deLeveledBuilding.buildingId].name} ۱ سطح کاهش یافت (سطح جدید:{' '}
-                    {state.lastRaidReport.deLeveledBuilding.newLevel.toLocaleString('fa-IR')})!
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = { ...state, lastRaidReport: null };
-                  setState(next);
-                  saveGameState(next);
-                }}
-                className="persian-gold-btn w-full py-2.5 rounded-xl text-xs font-extrabold"
-              >
-                تأیید و ادامه
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* NEW ERA CORONATION CELEBRATION MODAL */}
-        {state.pendingCoronationEra && (
-          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-[390px] persian-panel rounded-2xl p-5 text-center space-y-3 border-gold-400">
-              <div className="text-xs font-extrabold text-gold-300">تاج‌گذاری شاهنشاه عصر جدید</div>
-              <img
-                src={ERAS[state.pendingCoronationEra].kingImage}
-                alt={ERAS[state.pendingCoronationEra].kingName}
-                className="w-28 h-28 rounded-2xl mx-auto object-cover border-2 border-gold-400 shadow-gold"
-              />
-              <h2 className="text-lg font-black text-ivory">
-                {ERAS[state.pendingCoronationEra].name}
-              </h2>
-              <div className="text-sm font-bold text-gold-300">
-                {ERAS[state.pendingCoronationEra].kingName}
-              </div>
-              <p className="text-xs text-parchment leading-relaxed">
-                «{ERAS[state.pendingCoronationEra].kingQuote}»
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = { ...state, pendingCoronationEra: null };
-                  setState(next);
-                  saveGameState(next);
-                  setActiveTab('court');
-                }}
-                className="persian-gold-btn w-full py-3 rounded-xl text-sm font-extrabold"
-              >
-                ورود به دیوان‌خانه و انتخاب سبک حکومت
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ANTI-TIME-CHEAT FREEZE WARNING MODAL */}
-        {state.timeCheatFrozen && (
-          <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-[390px] persian-panel rounded-2xl p-5 space-y-3 border-crimson-500">
-              <div className="flex items-center gap-2 text-red-300 font-black text-sm">
-                <AlertTriangle className="w-6 h-6 shrink-0" />
-                <span>هشدار سیستم ضدتقلب زمان (Monotonic Clock)</span>
-              </div>
-              <p className="text-xs text-ivory/90 leading-relaxed">
-                {state.timeCheatReason || 'تغییر غیرمجاز ساعت سیستم شناسایی شد. تایمرها متوقف شدند.'}
-              </p>
-              <button
-                type="button"
-                onClick={handleResyncClock}
-                className="persian-gold-btn w-full py-2.5 rounded-xl text-xs font-extrabold"
-              >
-                همگام‌سازی مجدد ساعت و ادامه بازی
-              </button>
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* SECOND BUILDER MODAL */}
+      {showBuilderModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowBuilderModal(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md persian-panel rounded-2xl p-4 space-y-3 border-gold-400/65">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-gold-300 flex items-center gap-2"><Hammer className="w-5 h-5" /> کارگران ساختمانی</h3>
+              <button type="button" onClick={() => setShowBuilderModal(false)} className="p-1 rounded-lg bg-obsidian-800 text-parchment"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-parchment leading-relaxed">
+              با آزادسازی دائمی کارگر دوم می‌توانید هم‌زمان ۲ ساختمان را ارتقا دهید.
+            </p>
+            {state.buildQueues.length > 0 && (
+              <div className="space-y-1.5">
+                {state.buildQueues.map((q) => (
+                  <div key={q.buildingId} className="rounded-lg bg-obsidian-950 px-3 py-2 flex justify-between text-xs">
+                    <span className="font-bold text-ivory">{BUILDINGS[q.buildingId].name} → سطح {q.targetLevel.toLocaleString('fa-IR')}</span>
+                    <span className="text-amber-300 font-bold tabular-nums">{formatDuration(q.remainingSec)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {state.builderCount < 2 ? (
+              <button type="button" disabled={state.resources.gold < SECOND_BUILDER_GOLD_COST} onClick={handleUnlockSecondBuilder} className="persian-gold-btn w-full py-2.5 rounded-xl text-xs font-black">
+                آزادسازی دائمی کارگر دوم ({SECOND_BUILDER_GOLD_COST.toLocaleString('fa-IR')} سکه طلا)
+              </button>
+            ) : (
+              <div className="rounded-xl bg-emerald-950/45 border border-emerald-500/50 p-2.5 text-center text-xs font-bold text-emerald-300">
+                هر دو کارگر ساختمانی فعال هستند!
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ROYAL KNIGHT TUTORIAL & ERA ONBOARDING */}
+      {state.pendingEraOnboarding && !state.pendingCoronationEra ? (
+        <TutorialKnightModal
+          mode="era"
+          eraGuide={ERA_ONBOARDING_GUIDES[state.pendingEraOnboarding]}
+          onAcknowledge={() => {
+            const next = { ...state, pendingEraOnboarding: null };
+            setState(next);
+            saveGameState(next);
+          }}
+        />
+      ) : showTutorialOverlay && currentTutStep && !activeBattleReport && !state.pendingCoronationEra ? (
+        <TutorialKnightModal
+          mode="tutorial"
+          tutorialStep={currentTutStep}
+          stepReady={tutReady}
+          totalSteps={TUTORIAL_STEPS.length}
+          onAcknowledge={handleAcknowledgeTutorial}
+          onDismissForNow={() => setShowTutorialOverlay(false)}
+        />
+      ) : null}
+
+      {/* BATTLE SIMULATOR */}
+      {activeBattleReport && <BattleSimulator report={activeBattleReport} onClose={() => setActiveBattleReport(null)} />}
+
+      {/* HIGH-LOOT ONLINE RAID INSPECTION MODAL */}
+      {showRaidModal && state.incomingRaid && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowRaidModal(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md persian-panel rounded-2xl p-4 space-y-3 border-crimson-500/70">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-red-300 flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5" /> حمله غارتگران: {state.incomingRaid.raiderName}
+              </h3>
+              <button type="button" onClick={() => setShowRaidModal(false)} className="p-1 rounded-lg bg-obsidian-800 text-parchment"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-parchment leading-relaxed">
+              پیروزی در برابر این غارتگران <strong className="text-gold-300">غنیمت بسیار ارزشمندی از منابع و طلا</strong> به شما می‌دهد! در صورت شکست، یک ساختمان غیر از ارگ ۱ سطح کاهش می‌یابد.
+            </p>
+            <div className="rounded-xl bg-obsidian-950 p-3 space-y-1 text-xs tabular-nums">
+              <div className="flex justify-between"><span className="text-parchment">زمان برخورد:</span><span className="font-bold text-red-300">{formatDuration(state.incomingRaid.remainingSec)}</span></div>
+              <div className="flex justify-between"><span className="text-parchment">قدرت مهاجمان:</span><span className="font-bold text-ivory">{formatPersianNumber(state.incomingRaid.attackPower)}</span></div>
+              <div className="flex justify-between">
+                <span className="text-parchment">غنیمت پیروزی:</span>
+                <span className="font-bold text-gold-300">
+                  +{state.incomingRaid.rewardGold.toLocaleString('fa-IR')} طلا + {formatPersianNumber(state.incomingRaid.rewardResources.food || 0)} غذا و مصالح
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => { setShowRaidModal(false); setActiveScreen('barracks'); }} className="persian-lapis-btn py-2.5 rounded-xl text-xs font-extrabold">
+                تقویت پادگان دفاعی
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = triggerImmediateRaidStrike(state, Date.now());
+                  setState(next);
+                  saveGameState(next);
+                  setShowRaidModal(false);
+                }}
+                className="persian-crimson-btn py-2.5 rounded-xl text-xs font-extrabold"
+              >
+                مقابله فوری اکنون
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RAID REPORT MODAL */}
+      {state.lastRaidReport && !activeBattleReport && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md persian-panel rounded-2xl p-4 space-y-3 border-gold-400/60">
+            <h3 className={`text-base font-black ${state.lastRaidReport.victory ? 'text-emerald-300' : 'text-red-300'}`}>
+              {state.lastRaidReport.victory ? `پیروزی در برابر ${state.lastRaidReport.raiderName}!` : `شکست در برابر ${state.lastRaidReport.raiderName}`}
+            </h3>
+            <div className="text-xs text-parchment space-y-1.5 tabular-nums">
+              <div>
+                تلفات پادگان: {state.lastRaidReport.troopsLost.toLocaleString('fa-IR')} (نجات به طبیب‌خانه: {state.lastRaidReport.troopsSavedToInfirmary.toLocaleString('fa-IR')})
+              </div>
+              {state.lastRaidReport.victory && state.lastRaidReport.rewardsEarned && (
+                <div className="rounded-lg bg-emerald-950/45 border border-emerald-500/45 p-2.5 text-emerald-200 font-bold space-y-1">
+                  <div>غنیمت جنگی دریافت شد:</div>
+                  <div className="flex flex-wrap gap-2 text-gold-300">
+                    <span>+{state.lastRaidReport.rewardsEarned.gold?.toLocaleString('fa-IR')} طلا</span>
+                    <span>+{formatPersianNumber(state.lastRaidReport.rewardsEarned.food || 0)} غذا</span>
+                    <span>+{formatPersianNumber(state.lastRaidReport.rewardsEarned.wood || 0)} چوب</span>
+                    <span>+{formatPersianNumber(state.lastRaidReport.rewardsEarned.stone || 0)} سنگ</span>
+                    <span>+{formatPersianNumber(state.lastRaidReport.rewardsEarned.iron || 0)} آهن</span>
+                  </div>
+                </div>
+              )}
+              {!state.lastRaidReport.victory && state.lastRaidReport.deLeveledBuilding && (
+                <div className="rounded-lg bg-red-950/60 border border-crimson-500/60 p-2 text-red-200 font-bold">
+                  خسارت حمله: {BUILDINGS[state.lastRaidReport.deLeveledBuilding.buildingId].name} ۱ سطح کاهش یافت!
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = { ...state, lastRaidReport: null };
+                setState(next);
+                saveGameState(next);
+              }}
+              className="persian-gold-btn w-full py-2.5 rounded-xl text-xs font-extrabold"
+            >
+              تأیید و ادامه
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ERA CORONATION CELEBRATION */}
+      {state.pendingCoronationEra && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-md persian-panel rounded-2xl p-5 text-center space-y-3 border-gold-400">
+            <div className="text-xs font-extrabold text-gold-300">تاج‌گذاری شاهنشاه عصر جدید</div>
+            <img src={ERAS[state.pendingCoronationEra].kingImage} alt={ERAS[state.pendingCoronationEra].kingName} className="w-28 h-28 rounded-2xl mx-auto object-cover border-2 border-gold-400 shadow-gold" />
+            <h2 className="text-lg font-black text-ivory">{ERAS[state.pendingCoronationEra].name}</h2>
+            <div className="text-sm font-bold text-gold-300">{ERAS[state.pendingCoronationEra].kingName}</div>
+            <p className="text-xs text-parchment leading-relaxed">«{ERAS[state.pendingCoronationEra].kingQuote}»</p>
+            <button
+              type="button"
+              onClick={() => {
+                const next = { ...state, pendingCoronationEra: null };
+                setState(next);
+                saveGameState(next);
+              }}
+              className="persian-gold-btn w-full py-3 rounded-xl text-sm font-extrabold"
+            >
+              ورود به عصر جدید و مشاهده راهنمای شوالیه
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ANTI-TIME-CHEAT WARNING */}
+      {state.timeCheatFrozen && (
+        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-md persian-panel rounded-2xl p-5 space-y-3 border-crimson-500">
+            <div className="flex items-center gap-2 text-red-300 font-black text-sm">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <span>هشدار سیستم ضدتقلب زمان (elapsedRealtime)</span>
+            </div>
+            <p className="text-xs text-ivory/90 leading-relaxed">{state.timeCheatReason}</p>
+            <button type="button" onClick={handleResyncClock} className="persian-gold-btn w-full py-2.5 rounded-xl text-xs font-extrabold">
+              همگام‌سازی ساعت و ادامه بازی
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

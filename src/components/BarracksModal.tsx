@@ -1,13 +1,5 @@
-import React, { useState } from 'react';
-import {
-  Clock,
-  Lock,
-  Shield,
-  Swords,
-  Users,
-  Wheat,
-  Wrench,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Clock, Lock, Shield, Swords, Users, Wheat } from 'lucide-react';
 import {
   BUILDINGS,
   RESEARCHES,
@@ -29,12 +21,16 @@ import {
 
 interface BarracksModalProps {
   state: GameState;
+  initialCategory?: TroopCategory;
   onTrainTroop: (troopId: TroopId, qty: number) => void;
   onSplitSquad: (troopId: TroopId, attackCount: number) => void;
-  onOpenArmory: () => void;
 }
 
-const CATEGORIES: { id: TroopCategory; label: string; barracksId: 'infantry_barracks' | 'archery_range' | 'stables' | 'siege_workshop' }[] = [
+const CATEGORIES: {
+  id: TroopCategory;
+  label: string;
+  barracksId: 'infantry_barracks' | 'archery_range' | 'stables' | 'siege_workshop';
+}[] = [
   { id: 'infantry', label: 'پیاده‌نظام', barracksId: 'infantry_barracks' },
   { id: 'archer', label: 'تیرانداز', barracksId: 'archery_range' },
   { id: 'cavalry', label: 'سواره‌نظام', barracksId: 'stables' },
@@ -43,13 +39,17 @@ const CATEGORIES: { id: TroopCategory; label: string; barracksId: 'infantry_barr
 
 export const BarracksModal: React.FC<BarracksModalProps> = ({
   state,
+  initialCategory = 'infantry',
   onTrainTroop,
   onSplitSquad,
-  onOpenArmory,
 }) => {
   const [subTab, setSubTab] = useState<'train' | 'split'>('train');
-  const [category, setCategory] = useState<TroopCategory>('infantry');
+  const [category, setCategory] = useState<TroopCategory>(initialCategory);
   const [quantities, setQuantities] = useState<Partial<Record<TroopId, number>>>({});
+
+  useEffect(() => {
+    setCategory(initialCategory);
+  }, [initialCategory]);
 
   const supplyCap = getArmyFoodSupplyCap(state);
   const usedSupply = getUsedArmyFoodSupply(state);
@@ -66,7 +66,6 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
 
   const computeMaxTrainable = (troopId: TroopId): number => {
     const t = TROOPS[troopId];
-    const weaponCap = state.weapons[troopId] || 0;
     const supplyRemaining = Math.max(0, supplyCap - usedSupply);
     const supplyMax = Math.floor(supplyRemaining / t.foodSupply);
     let resMax = Infinity;
@@ -75,7 +74,7 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
         resMax = Math.min(resMax, Math.floor(state.resources[k] / t.trainCost[k]));
       }
     });
-    return Math.max(0, Math.min(weaponCap, supplyMax, resMax));
+    return Math.max(0, Math.min(supplyMax, resMax));
   };
 
   return (
@@ -85,7 +84,7 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
         <div className="flex items-center justify-between text-xs">
           <span className="font-bold text-emerald-300 flex items-center gap-1.5">
             <Wheat className="w-4 h-4" />
-            سقف جیره غذایی ارتش فعال
+            سقف جمعیت و جیره ارتش فعال
           </span>
           <span className="font-extrabold text-ivory tabular-nums">
             {usedSupply.toLocaleString('fa-IR')} / {supplyCap.toLocaleString('fa-IR')}
@@ -99,27 +98,18 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
             style={{ width: `${supplyPct}%` }}
           />
         </div>
-        <div className="flex items-center justify-between text-[11px] text-parchment">
-          <span>تعیین‌شده توسط ۴ اسلات مزرعه، دامداری و شکارگاه بیرونی</span>
-          <button
-            type="button"
-            onClick={onOpenArmory}
-            className="text-gold-300 font-bold underline underline-offset-4"
-          >
-            رفتن به اسلحه‌سازی
-          </button>
+        <div className="text-[11px] text-parchment">
+          آموزش نیروها مستقیماً با منابع اصلی (غذا، چوب، سنگ، آهن و طلا در رده‌های بالا) و تحقیق دانش‌سرا انجام می‌شود.
         </div>
       </div>
 
-      {/* Mode Switcher: Train Troops vs Tactical Squad Split */}
+      {/* Mode Switcher */}
       <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-obsidian-900 border border-gold-500/25">
         <button
           type="button"
           onClick={() => setSubTab('train')}
           className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
-            subTab === 'train'
-              ? 'bg-gold-500/25 text-gold-300 border border-gold-400/50'
-              : 'text-parchment'
+            subTab === 'train' ? 'bg-gold-500/25 text-gold-300 border border-gold-400/50' : 'text-parchment'
           }`}
         >
           <Users className="w-3.5 h-3.5" />
@@ -129,19 +119,16 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
           type="button"
           onClick={() => setSubTab('split')}
           className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
-            subTab === 'split'
-              ? 'bg-gold-500/25 text-gold-300 border border-gold-400/50'
-              : 'text-parchment'
+            subTab === 'split' ? 'bg-gold-500/25 text-gold-300 border border-gold-400/50' : 'text-parchment'
           }`}
         >
           <Swords className="w-3.5 h-3.5" />
-          <span>تقسیم حمله و دفاع</span>
+          <span>تقسیم گروه حمله و دفاع</span>
         </button>
       </div>
 
       {subTab === 'train' ? (
         <>
-          {/* 4 Barracks Category Selector */}
           <div className="grid grid-cols-4 gap-1.5">
             {CATEGORIES.map((c) => {
               const qCount = state.troopQueues[c.barracksId].reduce((s, item) => s + item.quantity, 0);
@@ -150,24 +137,25 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                   key={c.id}
                   type="button"
                   onClick={() => setCategory(c.id)}
-                  className={`py-2 px-1 rounded-xl text-[11px] font-bold border transition-colors relative ${
+                  className={`py-2 px-1 rounded-xl text-[11px] font-bold border transition-colors ${
                     category === c.id
                       ? 'bg-gradient-to-b from-gold-500/30 to-obsidian-900 border-gold-400/60 text-gold-300'
                       : 'bg-obsidian-900/75 border-slate-700/50 text-parchment'
                   }`}
                 >
                   {c.label}
-                  {qCount > 0 && (
+                  {qCount > 0 ? (
                     <span className="block text-[10px] text-emerald-300 tabular-nums mt-0.5">
                       صف: {formatPersianNumber(qCount)}
                     </span>
+                  ) : (
+                    <span className="block text-[10px] text-amber-300/80 mt-0.5">آماده</span>
                   )}
                 </button>
               );
             })}
           </div>
 
-          {/* Active Sequential Queue for Selected Barracks */}
           {activeQueue.length > 0 && (
             <div className="persian-panel rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between text-xs font-bold text-gold-300">
@@ -176,53 +164,37 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                   صف آموزش {BUILDINGS[activeCategoryMeta.barracksId].name}
                 </span>
                 <span className="tabular-nums text-ivory">
-                  {formatPersianNumber(activeQueue.reduce((s, i) => s + i.quantity, 0))} نفر باقی‌مانده
+                  {formatPersianNumber(activeQueue.reduce((s, i) => s + i.quantity, 0))} نفر در صف
                 </span>
               </div>
               {activeQueue.slice(0, 3).map((item, idx) => (
-                <div
-                  key={item.id}
-                  className="rounded-lg bg-obsidian-950/75 px-2.5 py-1.5 flex items-center justify-between text-xs"
-                >
+                <div key={item.id} className="rounded-lg bg-obsidian-950/75 px-2.5 py-1.5 flex items-center justify-between text-xs">
                   <span className="text-ivory font-medium">
                     {TROOPS[item.troopId].name} × {item.quantity.toLocaleString('fa-IR')}
                   </span>
                   <span className="text-gold-300 tabular-nums font-bold">
-                    {idx === 0
-                      ? `نفر بعدی: ${formatDuration(item.currentUnitRemainingSec)}`
-                      : `در نوبت`}
+                    {idx === 0 ? `نفر بعدی: ${formatDuration(item.currentUnitRemainingSec)}` : 'در نوبت'}
                   </span>
                 </div>
               ))}
             </div>
           )}
 
-          {/* 4 Era Units in this Barracks */}
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {troopsInCategory.map((troopId) => {
               const t = TROOPS[troopId];
               const researched = (state.research[t.requiredResearch] || 0) >= 1;
               const eraUnlocked = state.era >= t.era;
               const unlocked = researched && eraUnlocked;
-              const weaponsReady = state.weapons[troopId] || 0;
               const ownedTotal = (state.attackSquad[troopId] || 0) + (state.cityDefense[troopId] || 0);
               const qty = getQty(troopId);
               const maxTrain = computeMaxTrainable(troopId);
 
               return (
-                <div
-                  key={troopId}
-                  className={`persian-panel rounded-2xl p-3 space-y-2.5 ${
-                    !unlocked ? 'opacity-80' : ''
-                  }`}
-                >
+                <div key={troopId} className={`persian-panel rounded-2xl p-3 space-y-2.5 ${!unlocked ? 'opacity-80' : ''}`}>
                   <div className="flex gap-3">
                     <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-gold-500/45 bg-obsidian-950 shrink-0">
-                      <img
-                        src={t.image}
-                        alt={t.name}
-                        className={`w-full h-full object-cover ${!unlocked ? 'grayscale opacity-50' : ''}`}
-                      />
+                      <img src={t.image} alt={t.name} className={`w-full h-full object-cover ${!unlocked ? 'grayscale opacity-50' : ''}`} />
                       <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-obsidian-950/90 text-[10px] font-bold text-gold-300">
                         عصر {t.era.toLocaleString('fa-IR')}
                       </span>
@@ -256,32 +228,12 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-2 pt-1 border-t border-gold-500/15">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-parchment flex items-center gap-1">
-                          <Wrench className="w-3.5 h-3.5 text-gold-400" />
-                          سلاح مورد نیاز ({t.weaponName}):
-                        </span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            weaponsReady > 0 ? 'text-emerald-300' : 'text-red-300'
-                          }`}
-                        >
-                          انبار سلاح: {weaponsReady.toLocaleString('fa-IR')}
-                        </span>
-                      </div>
-
-                      {/* Unlimited Quantity Controls */}
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
                           min={1}
                           value={qty}
-                          onChange={(e) =>
-                            setQuantities({
-                              ...quantities,
-                              [troopId]: Math.max(1, parseInt(e.target.value, 10) || 1),
-                            })
-                          }
+                          onChange={(e) => setQuantities({ ...quantities, [troopId]: Math.max(1, parseInt(e.target.value, 10) || 1) })}
                           className="w-20 rounded-lg bg-obsidian-950 border border-gold-500/35 px-2 py-1.5 text-xs font-bold text-ivory text-center tabular-nums"
                         />
                         {[10, 100, 1000].map((preset) => (
@@ -296,28 +248,26 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                         ))}
                         <button
                           type="button"
-                          onClick={() =>
-                            setQuantities({ ...quantities, [troopId]: Math.max(1, maxTrain) })
-                          }
+                          onClick={() => setQuantities({ ...quantities, [troopId]: Math.max(1, maxTrain) })}
                           className="px-2 py-1.5 rounded-lg bg-gold-500/20 border border-gold-400/40 text-[11px] font-bold text-gold-300"
                         >
                           حداکثر ({formatPersianNumber(maxTrain)})
                         </button>
                       </div>
 
-                      {/* Total Cost Preview */}
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-parchment tabular-nums">
-                        {(['food', 'wood', 'stone', 'iron'] as ResourceKey[])
+                        {(['food', 'wood', 'stone', 'iron', 'gold'] as ResourceKey[])
                           .filter((k) => t.trainCost[k] > 0)
-                          .map((k) => (
-                            <span key={k}>
-                              <span style={{ color: RESOURCE_META[k].color }}>{RESOURCE_META[k].name}:</span>{' '}
-                              {formatPersianNumber(t.trainCost[k] * qty)}
-                            </span>
-                          ))}
-                        <span className="mr-auto text-gold-300">
-                          {t.trainTimeSec.toLocaleString('fa-IR')}ث / واحد
-                        </span>
+                          .map((k) => {
+                            const totalReq = k === 'gold' ? Number((t.trainCost[k] * qty).toFixed(1)) : Math.round(t.trainCost[k] * qty);
+                            return (
+                              <span key={k} className={state.resources[k] >= totalReq ? 'text-ivory' : 'text-red-300'}>
+                                <span style={{ color: RESOURCE_META[k].color }}>{RESOURCE_META[k].name}:</span>{' '}
+                                {k === 'gold' ? totalReq.toLocaleString('fa-IR') : formatPersianNumber(totalReq)}
+                              </span>
+                            );
+                          })}
+                        <span className="mr-auto text-gold-300">{t.trainTimeSec.toLocaleString('fa-IR')}ث / واحد</span>
                       </div>
 
                       <button
@@ -326,9 +276,7 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                         onClick={() => onTrainTroop(troopId, qty)}
                         className="persian-gold-btn w-full py-2 rounded-xl text-xs font-extrabold"
                       >
-                        {weaponsReady < qty
-                          ? 'سلاح در انبار کافی نیست (از اسلحه‌سازی بسازید)'
-                          : `افزودن ${qty.toLocaleString('fa-IR')} واحد به صف آموزش`}
+                        افزودن {qty.toLocaleString('fa-IR')} واحد به صف آموزش
                       </button>
                     </div>
                   )}
@@ -338,27 +286,17 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
           </div>
         </>
       ) : (
-        /* Tactical Squad Split View: Attack Squad vs City Defense */
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2.5">
             <div className="persian-panel rounded-xl p-3 border-crimson-500/40">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-red-300">
                 <Swords className="w-4 h-4" />
-                <span>گروه حمله (کارزار)</span>
+                <span>گروه حمله (چالش‌ها)</span>
               </div>
               <div className="mt-2 space-y-1 text-xs tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-parchment">قدرت حمله:</span>
-                  <span className="font-bold text-ivory">{formatPersianNumber(attackStats.attack)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-parchment">قدرت محاصره:</span>
-                  <span className="font-bold text-gold-300">{formatPersianNumber(attackStats.siegePower)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-parchment">تعداد نیرو:</span>
-                  <span className="font-bold text-ivory">{formatPersianNumber(attackStats.totalUnits)}</span>
-                </div>
+                <div className="flex justify-between"><span className="text-parchment">قدرت حمله:</span><span className="font-bold text-ivory">{formatPersianNumber(attackStats.attack)}</span></div>
+                <div className="flex justify-between"><span className="text-parchment">قدرت محاصره:</span><span className="font-bold text-gold-300">{formatPersianNumber(attackStats.siegePower)}</span></div>
+                <div className="flex justify-between"><span className="text-parchment">تعداد نیرو:</span><span className="font-bold text-ivory">{formatPersianNumber(attackStats.totalUnits)}</span></div>
               </div>
             </div>
 
@@ -368,61 +306,42 @@ export const BarracksModal: React.FC<BarracksModalProps> = ({
                 <span>پادگان دفاعی شهر</span>
               </div>
               <div className="mt-2 space-y-1 text-xs tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-parchment">قدرت دفاع (+دیوار):</span>
-                  <span className="font-bold text-ivory">{formatPersianNumber(defenseStats.defense)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-parchment">پشتیبانی دیوار:</span>
-                  <span className="font-bold text-emerald-300">+{(state.buildings.wall * 2).toLocaleString('fa-IR')}٪</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-parchment">تعداد مدافع:</span>
-                  <span className="font-bold text-ivory">{formatPersianNumber(defenseStats.totalUnits)}</span>
-                </div>
+                <div className="flex justify-between"><span className="text-parchment">قدرت دفاع (+دیوار):</span><span className="font-bold text-ivory">{formatPersianNumber(defenseStats.defense)}</span></div>
+                <div className="flex justify-between"><span className="text-parchment">پشتیبانی دیوار:</span><span className="font-bold text-emerald-300">+{(state.buildings.wall * 2).toLocaleString('fa-IR')}٪</span></div>
+                <div className="flex justify-between"><span className="text-parchment">تعداد مدافع:</span><span className="font-bold text-ivory">{formatPersianNumber(defenseStats.totalUnits)}</span></div>
               </div>
             </div>
           </div>
 
-          <p className="text-xs text-parchment px-1 leading-relaxed">
-            نیروهای «پادگان دفاعی» از قلعه در برابر شبیخون‌های ناگهانی دفاع می‌کنند و «گروه حمله» در نبردهای تاریخی شرکت می‌جوید.
-          </p>
-
-          <div className="space-y-2.5">
-            {TROOP_IDS.filter((id) => (state.attackSquad[id] || 0) + (state.cityDefense[id] || 0) > 0).map(
-              (id) => {
-                const t = TROOPS[id];
-                const atk = state.attackSquad[id] || 0;
-                const def = state.cityDefense[id] || 0;
-                const total = atk + def;
-                return (
-                  <div key={id} className="persian-panel rounded-xl p-3 space-y-2">
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={t.image}
-                        alt={t.name}
-                        className="w-11 h-11 rounded-lg object-cover border border-gold-500/40 shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-xs font-extrabold text-ivory">{t.name}</div>
-                        <div className="flex items-center justify-between text-[11px] mt-0.5 tabular-nums">
-                          <span className="text-red-300">حمله: {atk.toLocaleString('fa-IR')}</span>
-                          <span className="text-sky-300">دفاع شهر: {def.toLocaleString('fa-IR')}</span>
-                        </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {TROOP_IDS.filter((id) => (state.attackSquad[id] || 0) + (state.cityDefense[id] || 0) > 0).map((id) => {
+              const t = TROOPS[id];
+              const atk = state.attackSquad[id] || 0;
+              const def = state.cityDefense[id] || 0;
+              const total = atk + def;
+              return (
+                <div key={id} className="persian-panel rounded-xl p-3 space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    <img src={t.image} alt={t.name} className="w-11 h-11 rounded-lg object-cover border border-gold-500/40 shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-extrabold text-ivory">{t.name}</div>
+                      <div className="flex items-center justify-between text-[11px] mt-0.5 tabular-nums">
+                        <span className="text-red-300">حمله: {atk.toLocaleString('fa-IR')}</span>
+                        <span className="text-sky-300">دفاع شهر: {def.toLocaleString('fa-IR')}</span>
                       </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={total}
-                      value={atk}
-                      onChange={(e) => onSplitSquad(id, parseInt(e.target.value, 10))}
-                      className="w-full accent-[#D4AF37]"
-                    />
                   </div>
-                );
-              }
-            )}
+                  <input
+                    type="range"
+                    min={0}
+                    max={total}
+                    value={atk}
+                    onChange={(e) => onSplitSquad(id, parseInt(e.target.value, 10))}
+                    className="w-full accent-[#D4AF37]"
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -185,7 +185,7 @@ export async function watchTapsellRewardedAd(
  */
 export async function purchaseCafeBazaarGoldPack(
   packId: string
-): Promise<{ success: boolean; goldEarned: number; message: string }> {
+): Promise<{ success: boolean; goldEarned: number; grantsRoyalSeal?: boolean; message: string }> {
   const pack = GOLD_PACKS.find((p) => p.id === packId);
   if (!pack) {
     return { success: false, goldEarned: 0, message: 'بسته طلا یافت نشد.' };
@@ -198,21 +198,26 @@ export async function purchaseCafeBazaarGoldPack(
         return {
           success: true,
           goldEarned: pack.goldAmount,
-          message: `خرید کافه‌بازار با موفقیت انجام شد: +${pack.goldAmount} طلا`,
+          grantsRoyalSeal: pack.grantsRoyalSeal,
+          message: pack.grantsRoyalSeal
+            ? `مهر سلطنتی فعال شد! +${pack.goldAmount.toLocaleString('fa-IR')} طلا و +۱۰٪ ظرفیت دائمی انبار.`
+            : `خرید کافه‌بازار موفق بود: +${pack.goldAmount.toLocaleString('fa-IR')} طلا`,
         };
       }
-      return { success: false, goldEarned: 0, message: 'پرداخت کافه‌بازار لغو شد.' };
+      return { success: false, goldEarned: 0, message: 'پرداخت کافه‌بازار/مایکت لغو شد.' };
     } catch {
       // Fallback mock below
     }
   }
 
-  // Browser sandbox mock fallback
-  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await new Promise((resolve) => setTimeout(resolve, 900));
   return {
     success: true,
     goldEarned: pack.goldAmount,
-    message: `پرداخت آزمایشی کافه‌بازار موفق بود: +${pack.goldAmount} طلا به خزانه افزوده شد.`,
+    grantsRoyalSeal: pack.grantsRoyalSeal,
+    message: pack.grantsRoyalSeal
+      ? `مهر سلطنتی (حذف تبلیغات + ۱۰۰ طلا + ۱۰٪ انبار) با موفقیت فعال شد!`
+      : `خرید آزمایشی موفق بود: +${pack.goldAmount.toLocaleString('fa-IR')} سکه طلا به خزانه افزوده شد.`,
   };
 }
 

@@ -1,3 +1,6 @@
+export { CAMPAIGNS } from './campaignsData';
+export type { CampaignStage } from './campaignsData';
+
 export type ResourceKey = 'food' | 'wood' | 'stone' | 'iron' | 'gold';
 
 export type Resources = Record<ResourceKey, number>;
@@ -6,28 +9,28 @@ export type EraId = 1 | 2 | 3 | 4;
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
+export type TimeOfDay = 'day' | 'night';
+
 export type GovernanceStyle = 'just' | 'strict';
 
 export type TroopCategory = 'infantry' | 'archer' | 'cavalry' | 'siege';
 
 export type BuildingZone = 'inner' | 'outer';
 
+// 12 Inner Castle Fixed Slots (Armory removed) + 8 Outer Castle Fixed Slots = 20 Total Buildings
 export type BuildingId =
-  // 13 Inner Castle Fixed Slots
   | 'citadel'
+  | 'court'
+  | 'academy'
   | 'warehouse'
   | 'granary'
-  | 'academy'
-  | 'armory'
   | 'market'
-  | 'court'
   | 'infirmary'
   | 'infantry_barracks'
   | 'archery_range'
   | 'stables'
   | 'siege_workshop'
   | 'wall'
-  // 8 Outer Castle Fixed Slots
   | 'hunting_lodge'
   | 'pasture'
   | 'farm_north'
@@ -44,15 +47,22 @@ export type TroopId =
   | 'siege_1' | 'siege_2' | 'siege_3' | 'siege_4';
 
 export type ResearchId =
+  // Military Unit Unlocks (16)
   | 'tech_infantry_1' | 'tech_infantry_2' | 'tech_infantry_3' | 'tech_infantry_4'
   | 'tech_archer_1' | 'tech_archer_2' | 'tech_archer_3' | 'tech_archer_4'
   | 'tech_cavalry_1' | 'tech_cavalry_2' | 'tech_cavalry_3' | 'tech_cavalry_4'
   | 'tech_siege_1' | 'tech_siege_2' | 'tech_siege_3' | 'tech_siege_4'
-  | 'tech_agriculture'
-  | 'tech_masonry'
-  | 'tech_metallurgy'
-  | 'tech_fortification'
-  | 'tech_medicine';
+  // Military Class Upgrades (4 separate)
+  | 'tech_mil_infantry'
+  | 'tech_mil_archer'
+  | 'tech_mil_cavalry'
+  | 'tech_mil_siege'
+  // Economy Upgrades (5 separate: food, stone, iron, wood, storage)
+  | 'tech_eco_food'
+  | 'tech_eco_stone'
+  | 'tech_eco_iron'
+  | 'tech_eco_wood'
+  | 'tech_eco_storage';
 
 export interface EraDefinition {
   id: EraId;
@@ -78,9 +88,9 @@ export interface BuildingDefinition {
   zone: BuildingZone;
   maxLevel: number;
   unlockCitadelLevel: number;
-  image: string; // Dynamic for citadel & wall based on Era
+  image: string;
   description: string;
-  passiveBuffLabel: string; // Explains permanent passive per level
+  passiveBuffLabel: string;
   baseCost: Resources;
   costMultiplier: number;
   baseTimeSec: number;
@@ -88,7 +98,8 @@ export interface BuildingDefinition {
   produces?: ResourceKey;
   baseProductionPerHour?: number;
   foodSupplyPerLevel?: number;
-  slotPosition: { x: number; y: number }; // % coordinates on CastleView canvas
+  // Exact 1600x900 coordinates mapped onto the painted courtyard & valley plots
+  villagePos: { x: number; y: number };
 }
 
 export interface TroopDefinition {
@@ -98,16 +109,12 @@ export interface TroopDefinition {
   barracksId: 'infantry_barracks' | 'archery_range' | 'stables' | 'siege_workshop';
   era: EraId;
   requiredResearch: ResearchId;
-  requiredWeaponId: TroopId;
-  weaponName: string;
-  weaponCost: Resources;
-  weaponCraftTimeSec: number;
   trainCost: Resources;
   trainTimeSec: number;
-  foodSupply: number; // 1 to 6 strict army supply cap cost
+  foodSupply: number;
   attack: number;
   defense: number;
-  siegePower: number; // Used for breaching enemy walls
+  siegePower: number;
   image: string;
   description: string;
 }
@@ -115,13 +122,15 @@ export interface TroopDefinition {
 export interface ResearchDefinition {
   id: ResearchId;
   name: string;
-  category: 'units' | 'economy' | 'military';
+  branch: 'military' | 'economy';
+  subGroup: 'unit_unlock' | 'class_upgrade' | 'resource_upgrade';
   era: EraId;
   requiredAcademyLevel: number;
   maxLevel: number;
   baseCost: Resources;
   baseTimeSec: number;
   unlocksTroopId?: TroopId;
+  targetCategory?: TroopCategory;
   effectDescription: string;
   bonusPerLevel?: number;
 }
@@ -133,6 +142,8 @@ export interface SeasonDefinition {
   badgeColor: string;
   skyOverlay: string;
   summary: string;
+  dayMinutes: number;
+  nightMinutes: number;
   modifiers: {
     foodProdMult: number;
     buildCostMult: number;
@@ -157,27 +168,6 @@ export interface GovernanceDefinition {
   cons: string[];
 }
 
-export interface CampaignStage {
-  id: string;
-  order: number;
-  era: EraId;
-  empireName: string;
-  battleTitle: string;
-  commanderName: string;
-  commanderTitle: string;
-  historicalContext: string;
-  persianLetter: string;
-  enemyLetter: string;
-  enemyWallLevel: number;
-  requiredSiegePower: number; // Minimum siege power to breach enemy wall
-  enemyPower: {
-    attack: number;
-    defense: number;
-    totalUnits: number;
-  };
-  rewards: Resources;
-}
-
 export interface EconomicDilemma {
   id: string;
   title: string;
@@ -195,16 +185,79 @@ export interface GoldPack {
   id: string;
   sku: string;
   title: string;
+  subtitle?: string;
   goldAmount: number;
   priceToman: string;
   bonusLabel?: string;
+  grantsRoyalSeal?: boolean;
 }
 
-export const SEASON_DURATION_MS = 72 * 60 * 60 * 1000; // 72 real hours per season
+export interface TutorialStepDefinition {
+  id: string;
+  order: number;
+  title: string;
+  knightMessage: string;
+  actionHint: string;
+  reward: Partial<Resources>;
+  checkType:
+    | 'acknowledge'
+    | 'upgrade_citadel'
+    | 'upgrade_food_slot'
+    | 'start_research'
+    | 'train_troop'
+    | 'choose_governance'
+    | 'play_campaign';
+}
+
+export interface EraOnboardingGuide {
+  era: EraId;
+  title: string;
+  knightMessage: string;
+  highlights: string[];
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  name: string;
+  era: EraId;
+  citadelLevel: number;
+  prestige: number;
+  power: number;
+  isPlayer?: boolean;
+}
+
+// ===== CORE CONSTANTS =====
+// Season rotates every 3 hours of ACTIVE in-game playtime (pauses when game is closed!)
+export const SEASON_DURATION_MS = 3 * 60 * 60 * 1000;
+export const SEASON_DURATION_SEC = 3 * 60 * 60;
+// Full Day + Night cycle = 11 minutes (660s) of ACTIVE in-game playtime, smoothly interpolated across seasons!
+export const DAY_NIGHT_CYCLE_SEC = 11 * 60;
 export const MAX_CITADEL_LEVEL = 40;
-export const MARKET_SELL_PENALTY = 0.35; // Selling rate is strictly 35% lower than buying rate
+export const MARKET_SELL_PENALTY = 0.35;
 export const MAX_REWARDED_ADS_PER_DAY = 3;
 export const REWARDED_AD_GOLD_REWARD = 18;
+export const SECOND_BUILDER_GOLD_COST = 120;
+export const RPS_COUNTER_BONUS = 0.4;
+export const ROYAL_SEAL_STORAGE_BONUS = 0.1;
+
+export const DAY_NIGHT_MODIFIERS = {
+  day: {
+    label: 'روز',
+    miningAndBuildSpeedMult: 1.15,
+    armyAttackMult: 1.1,
+    farmAndMineProdMult: 1.0,
+    wallDefenseMult: 1.0,
+    effects: ['+۱۵٪ سرعت استخراج و ساخت‌وساز', '+۱۰٪ قدرت حمله ارتش'],
+  },
+  night: {
+    label: 'شب',
+    miningAndBuildSpeedMult: 1.0,
+    armyAttackMult: 0.85,
+    farmAndMineProdMult: 0.8,
+    wallDefenseMult: 1.2,
+    effects: ['+۲۰٪ دفاع دیوارها و کمین شبانه', '-۲۰٪ تولید مزارع و معادن', '-۱۵٪ قدرت حمله مهاجم'],
+  },
+};
 
 export const RESOURCE_META: Record<
   ResourceKey,
@@ -219,91 +272,44 @@ export const RESOURCE_META: Record<
 
 export const ERAS: Record<EraId, EraDefinition> = {
   1: {
-    id: 1,
-    name: 'عصر آغاز تمدن (ماد)',
-    subtitle: 'سطوح ۱ تا ۱۰ ارگ',
-    minCitadelLevel: 1,
-    maxCitadelLevel: 10,
-    kingName: 'دیاکو و هووخشتره',
-    kingTitle: 'بنیان‌گذار پادشاهی ماد',
-    kingQuote: 'اتحاد قبایل زاگرس، نخستین سنگ بنای شاهنشاهی جاودان ایران است.',
-    kingImage: './assets/kings/king_era1.png',
-    kingAudio: './assets/audio/king_era_1.mp3',
-    citadelImage: './assets/buildings/citadel_era1.png',
-    wallImage: './assets/buildings/wall_era1.png',
-    accentColor: '#D97706',
-    environmentTint: 'rgba(180, 105, 45, 0.12)',
-    unlockSummary: [
-      'بنای ارگ خشتی ماد و دیوار اولیه',
-      'باز شدن نیروهای تراز ۱ (نیزه‌دار مادی، کماندار کوهستان، سوارکار چابک، دژکوب چوبی)',
-      'نبردهای تاریخی علیه امپراتوری آشور',
-    ],
+    id: 1, name: 'عصر آغاز تمدن (ماد)', subtitle: 'سطوح ۱ تا ۱۰ ارگ',
+    minCitadelLevel: 1, maxCitadelLevel: 10,
+    kingName: 'دیاکو', kingTitle: 'بنیان‌گذار پادشاهی ماد',
+    kingQuote: 'اتحاد قبایل زاگرس، نخستین سنگ بنای پادشاهی ایران است.',
+    kingImage: './assets/kings/king_era1.png', kingAudio: './assets/audio/king_era_1.mp3',
+    citadelImage: './assets/buildings/citadel_era1.png', wallImage: './assets/buildings/wall_era1.png',
+    accentColor: '#D97706', environmentTint: 'rgba(180, 105, 45, 0.08)',
+    unlockSummary: ['ارگ خشتی ماد و دیوار اولیه', '۱۰ چالش تاریخی علیه آشور', '۲۰ سردار تخصصی عصر ماد'],
   },
   2: {
-    id: 2,
-    name: 'عصر هخامنشی',
-    subtitle: 'سطوح ۱۱ تا ۲۰ ارگ',
-    minCitadelLevel: 11,
-    maxCitadelLevel: 20,
-    kingName: 'کوروش و داریوش بزرگ',
-    kingTitle: 'شاهنشاه چهار گوشه جهان',
-    kingQuote: 'با دادگری، راه‌های شاهی و گارد جاویدان، از سند تا اژه را در صلح نگاه می‌داریم.',
-    kingImage: './assets/kings/king_era2.png',
-    kingAudio: './assets/audio/king_era_2.mp3',
-    citadelImage: './assets/buildings/citadel_era2.png',
-    wallImage: './assets/buildings/wall_era2.png',
-    accentColor: '#D4AF37',
-    environmentTint: 'rgba(212, 175, 55, 0.13)',
-    unlockSummary: [
-      'ارتقای معماری ارگ و دیوارها به سنگ‌تراشی تخت‌جمشید',
-      'باز شدن نیروهای تراز ۲ (گارد جاویدان، کماندار پارسی، گردونه‌ران، برج محاصره)',
-      'انتخاب مجدد سبک حکومت‌داری در دیوان‌خانه',
-      'گشایش کارزارهای نبرد با دولت‌شهرهای یونان',
-    ],
+    id: 2, name: 'عصر هخامنشی', subtitle: 'سطوح ۱۱ تا ۲۰ ارگ',
+    minCitadelLevel: 11, maxCitadelLevel: 20,
+    kingName: 'کوروش بزرگ / داریوش', kingTitle: 'شاهنشاه چهار گوشه جهان',
+    kingQuote: 'با دادگری، راه‌های شاهی و گارد جاویدان، شکوه پارس را جاودان می‌سازیم.',
+    kingImage: './assets/kings/king_era2.png', kingAudio: './assets/audio/king_era_2.mp3',
+    citadelImage: './assets/buildings/citadel_era2.png', wallImage: './assets/buildings/wall_era2.png',
+    accentColor: '#D4AF37', environmentTint: 'rgba(212, 175, 55, 0.10)',
+    unlockSummary: ['معماری سنگی تخت‌جمشید', 'نیروهای تراز ۲ و ضرابخانه طلا', '۱۰ چالش جدید (لیدیه، بابل، مصر، یونان) و ۲۰ سردار هخامنشی'],
   },
   3: {
-    id: 3,
-    name: 'عصر اشکانی',
-    subtitle: 'سطوح ۲۱ تا ۳۰ ارگ',
-    minCitadelLevel: 21,
-    maxCitadelLevel: 30,
-    kingName: 'مهرداد و سورنا',
-    kingTitle: 'شاهنشاه شکست‌ناپذیر پارت',
+    id: 3, name: 'عصر اشکانی', subtitle: 'سطوح ۲۱ تا ۳۰ ارگ',
+    minCitadelLevel: 21, maxCitadelLevel: 30,
+    kingName: 'مهرداد / سورنا', kingTitle: 'شاهنشاه شکست‌ناپذیر پارت',
     kingQuote: 'تیراندازان سوارکار ما چون طوفان بیابان بر لژیون‌های آهنین فرود می‌آیند.',
-    kingImage: './assets/kings/king_era3.png',
-    kingAudio: './assets/audio/king_era_3.mp3',
-    citadelImage: './assets/buildings/citadel_era3.png',
-    wallImage: './assets/buildings/wall_era3.png',
-    accentColor: '#EF4444',
-    environmentTint: 'rgba(185, 28, 28, 0.11)',
-    unlockSummary: [
-      'تحول ارگ و باروها به دژهای ایوان‌دار اشکانی',
-      'باز شدن ضرابخانه طلا (تولید اندک طلای داخلی)',
-      'باز شدن نیروهای تراز ۳ (شمشیرزن، کماندار سوارکار اشکانی، منجنیق آتشین)',
-      'گشایش کارزارهای حماسی علیه لژیون‌های روم',
-    ],
+    kingImage: './assets/kings/king_era3.png', kingAudio: './assets/audio/king_era_3.mp3',
+    citadelImage: './assets/buildings/citadel_era3.png', wallImage: './assets/buildings/wall_era3.png',
+    accentColor: '#EF4444', environmentTint: 'rgba(185, 28, 28, 0.09)',
+    unlockSummary: ['معماری ایوان‌دار اشکانی', 'نیروهای تراز ۳ (کماندار سوارکار و منجنیق آتشین)', '۱۰ چالش برابر لژیون‌های روم و ۲۰ سردار اشکانی'],
   },
   4: {
-    id: 4,
-    name: 'عصر ساسانی',
-    subtitle: 'سطوح ۳۱ تا ۴۰ ارگ',
-    minCitadelLevel: 31,
-    maxCitadelLevel: 40,
-    kingName: 'شاپور و خسرو انوشیروان',
-    kingTitle: 'شاهنشاه ایران و انیران',
-    kingQuote: 'زیر گنبد فیروزه‌ای تیسفون، اسواران زره‌پوش و فیل‌های جنگی مرزهای ایرانشهر را جاودان می‌کنند.',
-    kingImage: './assets/kings/king_era4.png',
-    kingAudio: './assets/audio/king_era_4.mp3',
-    citadelImage: './assets/buildings/citadel_era4.png',
-    wallImage: './assets/buildings/wall_era4.png',
-    accentColor: '#38BDF8',
-    environmentTint: 'rgba(27, 138, 156, 0.16)',
-    unlockSummary: [
-      'تکامل نهایی ارگ و دیوارها به گنبدهای فیروزه‌ای و طلایی ساسانی',
-      'باز شدن قدرتمندترین نیروهای تراز ۴ (اسواران زره‌پوش و فیل جنگی ساسانی)',
-      'حداکثر ظرفیت ساختمان‌ها تا سطح ۴۰',
-      'کارزار نهایی علیه امپراتوری بیزانس و هپتالیان',
-    ],
+    id: 4, name: 'عصر ساسانی', subtitle: 'سطوح ۳۱ تا ۴۰ ارگ',
+    minCitadelLevel: 31, maxCitadelLevel: 40,
+    kingName: 'انوشیروان دادگر', kingTitle: 'شاهنشاه ایران و انیران',
+    kingQuote: 'زیر گنبد فیروزه‌ای تیسفون، اسواران زره‌پوش و فیل‌های جنگی مرزهای ایران را جاودان می‌کنند.',
+    kingImage: './assets/kings/king_era4.png', kingAudio: './assets/audio/king_era_4.mp3',
+    citadelImage: './assets/buildings/citadel_era4.png', wallImage: './assets/buildings/wall_era4.png',
+    accentColor: '#38BDF8', environmentTint: 'rgba(27, 138, 156, 0.12)',
+    unlockSummary: ['معماری گنبد فیروزه‌ای تیسفون', 'اسواران زره‌پوش و فیل جنگی ساسانی', '۱۰ چالش پایانی برابر بیزانس و هپتالیان + تاج‌گذاری مجدد در سطح ۴۰'],
   },
 };
 
@@ -314,368 +320,197 @@ export function getEraForCitadelLevel(level: number): EraId {
   return 1;
 }
 
-/** Prerequisites required to upgrade Citadel to targetLevel (2..40) */
-export function getCitadelPrerequisites(targetLevel: number): { buildingId: BuildingId; level: number }[] {
-  const reqs: { buildingId: BuildingId; level: number }[] = [];
-  if (targetLevel <= 1) return reqs;
-
-  const wallReq = Math.max(1, targetLevel - 1);
-  reqs.push({ buildingId: 'wall', level: wallReq });
-
-  if (targetLevel >= 3) {
-    reqs.push({ buildingId: 'warehouse', level: Math.max(1, targetLevel - 2) });
-  }
-  if (targetLevel >= 4) {
-    reqs.push({ buildingId: 'academy', level: Math.max(1, Math.floor(targetLevel * 0.75)) });
-  }
-  if (targetLevel === 11 || targetLevel === 21 || targetLevel === 31) {
-    reqs.push({ buildingId: 'court', level: Math.max(1, targetLevel - 3) });
-    reqs.push({ buildingId: 'armory', level: Math.max(1, targetLevel - 3) });
-  }
-  return reqs;
-}
-
 export const BUILDINGS: Record<BuildingId, BuildingDefinition> = {
-  // ===== 13 INNER CASTLE FIXED SLOTS =====
+  // ===== 12 INNER CASTLE FIXED SLOTS (Symmetrically Seated on Painted Courtyard Plots) =====
   citadel: {
-    id: 'citadel',
-    name: 'ارگ مرکزی',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'citadel', name: 'ارگ مرکزی', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/citadel_era1.png',
-    description: 'قلب فرماندهی امپراتوری پارس. سقف سطح سایر بناها و گذار به اعصار چهارگانه را تعیین می‌کند.',
+    description: 'قلب فرماندهی امپراتوری؛ هر ۱۰ سطح وارد عصر جدیدی می‌شوید و برای هر سطح پیش‌نیاز منحصربه‌فردی دارد.',
     passiveBuffLabel: '+۲٪ سرعت ساخت‌وساز و +۵۰۰ ظرفیت خزانه منابع در هر سطح',
     baseCost: { food: 180, wood: 220, stone: 240, iron: 90, gold: 0 },
-    costMultiplier: 1.38,
-    baseTimeSec: 25,
-    timeMultiplier: 1.32,
-    slotPosition: { x: 50, y: 20 },
+    costMultiplier: 1.38, baseTimeSec: 20, timeMultiplier: 1.32,
+    villagePos: { x: 800, y: 218 },
   },
   court: {
-    id: 'court',
-    name: 'دیوان‌خانه',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/court.png',
-    description: 'محل جلوس شاهنشاه، تعیین سبک حکومت‌داری هر عصر و پاسخ به بحران‌های اقتصادی کشور.',
-    passiveBuffLabel: '+۱.۵٪ درآمد مالیاتی منابع و بهبود پاداش فرمان‌های دیوانی در هر سطح',
+    id: 'court', name: 'دیوان‌خانه', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/court_era1.png',
+    description: 'کاخ باشکوه فرماندهی و دربار برای انتخاب شیوه حکمرانی، فرماندهی تالار ۸۰ سردار تخصصی و تصمیم‌گیری درباره رویدادها.',
+    passiveBuffLabel: '+۱.۵٪ درآمد مالیاتی منابع و بهبود پاداش رویدادها در هر سطح',
     baseCost: { food: 120, wood: 140, stone: 160, iron: 60, gold: 0 },
-    costMultiplier: 1.34,
-    baseTimeSec: 20,
-    timeMultiplier: 1.28,
-    slotPosition: { x: 20, y: 22 },
+    costMultiplier: 1.34, baseTimeSec: 18, timeMultiplier: 1.28,
+    villagePos: { x: 678, y: 296 },
   },
   academy: {
-    id: 'academy',
-    name: 'دانش‌سرا',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/academy.png',
-    description: 'مرکز پژوهش‌های نظامی، معماری و پزشکی. پیش‌نیاز باز کردن تمامی نیروهای ۱۶گانه ارتش.',
+    id: 'academy', name: 'دانش‌سرا', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/academy_era1.png',
+    description: 'مرکز پژوهش با دو بخش مجزای نظامی (بازگشایی و ارتقای هر رده نیرو) و اقتصادی (افزایش تولید هر منبع و انبار).',
     passiveBuffLabel: '+۲٪ سرعت پژوهش فناوری‌ها در هر سطح',
     baseCost: { food: 130, wood: 150, stone: 140, iron: 80, gold: 0 },
-    costMultiplier: 1.34,
-    baseTimeSec: 22,
-    timeMultiplier: 1.28,
-    slotPosition: { x: 80, y: 22 },
+    costMultiplier: 1.34, baseTimeSec: 18, timeMultiplier: 1.28,
+    villagePos: { x: 922, y: 296 },
   },
   warehouse: {
-    id: 'warehouse',
-    name: 'انبار منابع',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'warehouse', name: 'انبار منابع', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/warehouse.png',
-    description: 'نگهداری ایمن چوب، سنگ و آهن و محافظت از آن‌ها در برابر شبیخون دشمنان.',
-    passiveBuffLabel: '+۱٪ محافظت ضدغارت منابع (چوب، سنگ، آهن) و +۲۵۰۰ سقف انبار در هر سطح',
+    description: 'نگهداری امن چوب، سنگ و آهن و بیمه کردن آن‌ها در برابر حملات غارتگران.',
+    passiveBuffLabel: '+۱٪ بیمه ضدغارت منابع و +۲۵۰۰ سقف انبار در هر سطح',
     baseCost: { food: 90, wood: 150, stone: 130, iron: 50, gold: 0 },
-    costMultiplier: 1.31,
-    baseTimeSec: 16,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 18, y: 40 },
+    costMultiplier: 1.31, baseTimeSec: 14, timeMultiplier: 1.26,
+    villagePos: { x: 540, y: 342 },
   },
   granary: {
-    id: 'granary',
-    name: 'انبار غله',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/granary.png',
-    description: 'سیلوی گندم و آذوقه سلطنتی برای حفظ غذای ارتش در زمستان‌ها و حملات غارتگرانه.',
-    passiveBuffLabel: '+۱٪ محافظت ضدغارت غذا و +۳۰۰۰ سقف انبار غذا در هر سطح',
+    id: 'granary', name: 'انبار غله', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/granary_era1.png',
+    description: 'سیلوی گندم و آذوقه سلطنتی برای حفظ غذای ارتش در زمستان‌ها و حملات غارتگران.',
+    passiveBuffLabel: '+۱٪ بیمه ضدغارت غذا و +۳۰۰۰ سقف انبار غذا در هر سطح',
     baseCost: { food: 100, wood: 140, stone: 120, iron: 40, gold: 0 },
-    costMultiplier: 1.31,
-    baseTimeSec: 16,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 40, y: 40 },
+    costMultiplier: 1.31, baseTimeSec: 14, timeMultiplier: 1.26,
+    villagePos: { x: 682, y: 424 },
   },
   market: {
-    id: 'market',
-    name: 'بازار بزرگ',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/market.png',
-    description: 'مبادله منابع با طلای کمیاب شاهنشاهی. نرخ فروش همواره ۳۵٪ کمتر از نرخ خرید است.',
-    passiveBuffLabel: '+۱٪ تخفیف کارمزد خرید در بازار در هر سطح (سقف ۲۵٪)',
+    id: 'market', name: 'بازار بزرگ', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/market_era1.png',
+    description: 'خرید و فروش منابع با طلای کمیاب؛ نرخ فروش همیشه ۳۵٪ ارزان‌تر از خرید است.',
+    passiveBuffLabel: '+۱٪ تخفیف کارمزد خرید بازار در هر سطح (حداکثر ۲۵٪)',
     baseCost: { food: 100, wood: 160, stone: 110, iron: 55, gold: 0 },
-    costMultiplier: 1.32,
-    baseTimeSec: 18,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 62, y: 40 },
-  },
-  armory: {
-    id: 'armory',
-    name: 'اسلحه‌سازی',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/armory.png',
-    description: 'آهنگری سلطنتی برای ساخت سلاح و زره نیروهای ارتش در صف‌های تولید نامحدود.',
-    passiveBuffLabel: '+۳٪ سرعت ساخت سلاح و تجهیزات در هر سطح',
-    baseCost: { food: 110, wood: 130, stone: 130, iron: 120, gold: 0 },
-    costMultiplier: 1.33,
-    baseTimeSec: 18,
-    timeMultiplier: 1.27,
-    slotPosition: { x: 83, y: 40 },
+    costMultiplier: 1.32, baseTimeSec: 16, timeMultiplier: 1.26,
+    villagePos: { x: 918, y: 424 },
   },
   infirmary: {
-    id: 'infirmary',
-    name: 'طبیب‌خانه',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'infirmary', name: 'طبیب‌خانه', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/infirmary.png',
-    description: 'نجات سربازان مجروح جنگ تا سقف ظرفیت و درمان آن‌ها با یک‌سوم هزینه و زمان آموزش.',
+    description: 'نجات سربازان مجروح جنگ تا سقف ظرفیت و درمان آن‌ها با یک‌سوم منابع و زمان آموزش.',
     passiveBuffLabel: '+۸۰ ظرفیت تخت مجروحین و +۲٪ سرعت درمان در هر سطح',
     baseCost: { food: 120, wood: 120, stone: 130, iron: 60, gold: 0 },
-    costMultiplier: 1.32,
-    baseTimeSec: 18,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 50, y: 56 },
+    costMultiplier: 1.32, baseTimeSec: 16, timeMultiplier: 1.26,
+    villagePos: { x: 1060, y: 342 },
   },
   infantry_barracks: {
-    id: 'infantry_barracks',
-    name: 'پادگان پیاده‌نظام',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/infantry_barracks.png',
-    description: 'تربیت پیاده‌نظام پارسی از نیزه‌دار مادی تا گارد جاویدان و پیاده‌نظام سنگین ساسانی.',
+    id: 'infantry_barracks', name: 'پادگان پیاده‌نظام', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/infantry_barracks_era1.png',
+    description: 'آموزش پیاده‌نظام پارسی (قوی در برابر سواره‌نظام با +۴۰٪ برتری تاکتیکی).',
     passiveBuffLabel: '+۲٪ سرعت آموزش و +۱٪ دفاع پیاده‌نظام در هر سطح',
     baseCost: { food: 120, wood: 130, stone: 120, iron: 90, gold: 0 },
-    costMultiplier: 1.32,
-    baseTimeSec: 18,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 18, y: 60 },
-  },
-  archery_range: {
-    id: 'archery_range',
-    name: 'تیراندازخانه',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/archery_range.png',
-    description: 'میدان تیراندازی و تربیت کمانداران نخبه پارس در اعصار مختلف.',
-    passiveBuffLabel: '+۲٪ سرعت آموزش و +۱٪ حمله کمانداران در هر سطح',
-    baseCost: { food: 110, wood: 160, stone: 100, iron: 80, gold: 0 },
-    costMultiplier: 1.32,
-    baseTimeSec: 18,
-    timeMultiplier: 1.26,
-    slotPosition: { x: 82, y: 60 },
+    costMultiplier: 1.32, baseTimeSec: 16, timeMultiplier: 1.26,
+    villagePos: { x: 554, y: 460 },
   },
   stables: {
-    id: 'stables',
-    name: 'اصطبل سواره‌نظام',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/stables.png',
-    description: 'پرورش اسب‌های جنگی نیسایی و تربیت سواره‌نظام، گردونه‌ران و اسواران زره‌پوش.',
+    id: 'stables', name: 'اصطبل سواره‌نظام', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/stables_era1.png',
+    description: 'آموزش سواره‌نظام و اسواران (قوی در برابر کمانداران با +۴۰٪ برتری تاکتیکی).',
     passiveBuffLabel: '+۲٪ سرعت آموزش و +۱٪ حمله سواره‌نظام در هر سطح',
     baseCost: { food: 160, wood: 140, stone: 110, iron: 90, gold: 0 },
-    costMultiplier: 1.33,
-    baseTimeSec: 20,
-    timeMultiplier: 1.27,
-    slotPosition: { x: 24, y: 76 },
+    costMultiplier: 1.33, baseTimeSec: 18, timeMultiplier: 1.27,
+    villagePos: { x: 690, y: 502 },
   },
   siege_workshop: {
-    id: 'siege_workshop',
-    name: 'کارگاه محاصره و فیل‌خانه',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
-    image: './assets/buildings/siege_workshop.png',
-    description: 'ساخت دژکوب، برج محاصره، منجنیق آتشین و پرورش فیل‌های جنگی برای شکستن باروی دشمن.',
+    id: 'siege_workshop', name: 'کارگاه محاصره و فیل‌خانه', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/siege_workshop_era1.png',
+    description: 'ساخت دژکوب، منجنیق آتشین و فیل جنگی برای شکستن دیوار دشمنان در نبردها.',
     passiveBuffLabel: '+۲٪ قدرت تخریب دیوار محاصره در هر سطح',
     baseCost: { food: 140, wood: 180, stone: 150, iron: 120, gold: 0 },
-    costMultiplier: 1.34,
-    baseTimeSec: 22,
-    timeMultiplier: 1.28,
-    slotPosition: { x: 76, y: 76 },
+    costMultiplier: 1.34, baseTimeSec: 20, timeMultiplier: 1.28,
+    villagePos: { x: 910, y: 502 },
+  },
+  archery_range: {
+    id: 'archery_range', name: 'تیراندازخانه', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
+    image: './assets/buildings/archery_range.png',
+    description: 'آموزش کمانداران ایرانی (قوی در برابر پیاده‌نظام با +۴۰٪ برتری تاکتیکی).',
+    passiveBuffLabel: '+۲٪ سرعت آموزش و +۱٪ حمله کمانداران در هر سطح',
+    baseCost: { food: 110, wood: 160, stone: 100, iron: 80, gold: 0 },
+    costMultiplier: 1.32, baseTimeSec: 16, timeMultiplier: 1.26,
+    villagePos: { x: 1046, y: 460 },
   },
   wall: {
-    id: 'wall',
-    name: 'دیوار دفاعی',
-    zone: 'inner',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'wall', name: 'دیوار دفاعی', zone: 'inner', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/wall_era1.png',
-    description: 'سد استوار شهر در برابر شبیخون دشمنان. ظاهر آن با هر عصر متحول می‌شود.',
-    passiveBuffLabel: '+۲٪ قدرت دفاعی پادگان شهر در هر سطح',
+    description: 'حصار و دروازه مستحکم شهر در برابر حملات غارتگران؛ معماری آن با هر عصر متحول می‌شود.',
+    passiveBuffLabel: '+۲٪ دفاع پادگان شهر در هر سطح (+۲۰٪ دفاع بیشتر در شب)',
     baseCost: { food: 80, wood: 130, stone: 220, iron: 90, gold: 0 },
-    costMultiplier: 1.35,
-    baseTimeSec: 20,
-    timeMultiplier: 1.28,
-    slotPosition: { x: 50, y: 88 },
+    costMultiplier: 1.35, baseTimeSec: 18, timeMultiplier: 1.28,
+    villagePos: { x: 800, y: 582 },
   },
 
   // ===== 8 OUTER CASTLE FIXED SLOTS =====
-  // 4 Food slots (Produce Food + Strictly set Army Supply Cap)
   hunting_lodge: {
-    id: 'hunting_lodge',
-    name: 'شکارگاه کوهستان',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'hunting_lodge', name: 'شکارگاه', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/hunting_lodge.png',
-    description: 'تأمین گوشت و آذوقه اولیه و افزایش سقف تأمین آذوقه ارتش فعال.',
-    passiveBuffLabel: '+۴۵ غذا در ساعت و +۳۵ ظرفیت تأمین ارتش در هر سطح',
+    description: 'تولید غذای مداوم و افزایش سقف جمعیت مجاز ارتش شما.',
+    passiveBuffLabel: '+۴۵ غذا در ساعت و +۳۵ سقف جمعیت ارتش در هر سطح',
     baseCost: { food: 40, wood: 90, stone: 60, iron: 20, gold: 0 },
-    costMultiplier: 1.29,
-    baseTimeSec: 12,
-    timeMultiplier: 1.24,
-    produces: 'food',
-    baseProductionPerHour: 110,
-    foodSupplyPerLevel: 35,
-    slotPosition: { x: 24, y: 20 },
+    costMultiplier: 1.29, baseTimeSec: 10, timeMultiplier: 1.24,
+    produces: 'food', baseProductionPerHour: 115, foodSupplyPerLevel: 35,
+    villagePos: { x: 368, y: 128 },
   },
   pasture: {
-    id: 'pasture',
-    name: 'دامداری دشت',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'pasture', name: 'دامداری', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/pasture.png',
-    description: 'پرورش احشام برای تغذیه سپاهیان و افزایش سقف جیره ارتش.',
-    passiveBuffLabel: '+۵۵ غذا در ساعت و +۴۵ ظرفیت تأمین ارتش در هر سطح',
+    description: 'پرورش دام برای تأمین آذوقه شهر و بالا بردن سقف نیروی ارتش.',
+    passiveBuffLabel: '+۵۵ غذا در ساعت و +۴۵ سقف جمعیت ارتش در هر سطح',
     baseCost: { food: 50, wood: 100, stone: 70, iron: 25, gold: 0 },
-    costMultiplier: 1.29,
-    baseTimeSec: 13,
-    timeMultiplier: 1.24,
-    produces: 'food',
-    baseProductionPerHour: 125,
-    foodSupplyPerLevel: 45,
-    slotPosition: { x: 76, y: 20 },
+    costMultiplier: 1.29, baseTimeSec: 12, timeMultiplier: 1.24,
+    produces: 'food', baseProductionPerHour: 130, foodSupplyPerLevel: 45,
+    villagePos: { x: 258, y: 304 },
   },
   farm_north: {
-    id: 'farm_north',
-    name: 'مزرعه گندم شمالی',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'farm_north', name: 'مزرعه گندم شمالی', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/farm_north.png',
-    description: 'کشتزارهای آبیاری‌شده با قنات؛ ستون اصلی غذا و سقف نیروی ارتش.',
-    passiveBuffLabel: '+۶۵ غذا در ساعت و +۵۵ ظرفیت تأمین ارتش در هر سطح',
+    description: 'مزرعه اصلی گندم که غذای ارتش و سقف جمعیت سپاه را تأمین می‌کند.',
+    passiveBuffLabel: '+۶۵ غذا در ساعت و +۵۵ سقف جمعیت ارتش در هر سطح',
     baseCost: { food: 60, wood: 110, stone: 80, iron: 30, gold: 0 },
-    costMultiplier: 1.3,
-    baseTimeSec: 14,
-    timeMultiplier: 1.25,
-    produces: 'food',
-    baseProductionPerHour: 145,
-    foodSupplyPerLevel: 55,
-    slotPosition: { x: 24, y: 44 },
+    costMultiplier: 1.3, baseTimeSec: 13, timeMultiplier: 1.25,
+    produces: 'food', baseProductionPerHour: 150, foodSupplyPerLevel: 55,
+    villagePos: { x: 252, y: 506 },
   },
   farm_south: {
-    id: 'farm_south',
-    name: 'باغستان و مزرعه جنوبی',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 3,
+    id: 'farm_south', name: 'باغستان جنوبی', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 3,
     image: './assets/buildings/farm_south.png',
-    description: 'باغ‌های پربار خرما و غلات جنوب که سقف پشتیبانی لشکرهای بزرگ را بالا می‌برد.',
-    passiveBuffLabel: '+۷۵ غذا در ساعت و +۶۵ ظرفیت تأمین ارتش در هر سطح',
+    description: 'باغ‌های پربار جنوب برای پشتیبانی از لشکرهای بزرگ در اعصار بالاتر.',
+    passiveBuffLabel: '+۷۵ غذا در ساعت و +۶۵ سقف جمعیت ارتش در هر سطح',
     baseCost: { food: 80, wood: 130, stone: 95, iron: 35, gold: 0 },
-    costMultiplier: 1.3,
-    baseTimeSec: 16,
-    timeMultiplier: 1.25,
-    produces: 'food',
-    baseProductionPerHour: 165,
-    foodSupplyPerLevel: 65,
-    slotPosition: { x: 76, y: 44 },
+    costMultiplier: 1.3, baseTimeSec: 15, timeMultiplier: 1.25,
+    produces: 'food', baseProductionPerHour: 170, foodSupplyPerLevel: 65,
+    villagePos: { x: 358, y: 824 },
   },
-
-  // 4 Mining / Resource slots
   lumber_mill: {
-    id: 'lumber_mill',
-    name: 'کارگاه چوب‌بری',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'lumber_mill', name: 'کارگاه چوب‌بری', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/lumber_mill.png',
-    description: 'استخراج الوار سرو و بلوط برای ساخت بناها، تیرکمان و ادوات محاصره.',
+    description: 'تولید چوب برای ساخت ساختمان‌ها، کمانداران و ادوات محاصره.',
     passiveBuffLabel: '+۶۰ چوب در ساعت در هر سطح (رشد تصاعدی)',
     baseCost: { food: 70, wood: 60, stone: 80, iron: 25, gold: 0 },
-    costMultiplier: 1.29,
-    baseTimeSec: 13,
-    timeMultiplier: 1.24,
-    produces: 'wood',
-    baseProductionPerHour: 130,
-    slotPosition: { x: 24, y: 68 },
+    costMultiplier: 1.29, baseTimeSec: 12, timeMultiplier: 1.24,
+    produces: 'wood', baseProductionPerHour: 135,
+    villagePos: { x: 1156, y: 152 },
   },
   quarry: {
-    id: 'quarry',
-    name: 'معدن سنگ',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'quarry', name: 'معدن سنگ', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/quarry.png',
-    description: 'تراش سنگ‌های مقاوم کوهستان برای بنای ارگ و دیوارهای دفاعی.',
+    description: 'استخراج سنگ برای ارتقای ارگ، دیوارها و بناهای دفاعی قلعه.',
     passiveBuffLabel: '+۵۵ سنگ در ساعت در هر سطح (رشد تصاعدی)',
     baseCost: { food: 75, wood: 100, stone: 60, iron: 35, gold: 0 },
-    costMultiplier: 1.3,
-    baseTimeSec: 14,
-    timeMultiplier: 1.25,
-    produces: 'stone',
-    baseProductionPerHour: 120,
-    slotPosition: { x: 76, y: 68 },
+    costMultiplier: 1.3, baseTimeSec: 13, timeMultiplier: 1.25,
+    produces: 'stone', baseProductionPerHour: 125,
+    villagePos: { x: 1345, y: 286 },
   },
   iron_mine: {
-    id: 'iron_mine',
-    name: 'معدن آهن',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 1,
+    id: 'iron_mine', name: 'معدن آهن', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 1,
     image: './assets/buildings/iron_mine.png',
-    description: 'استخراج سنگ آهن ناب برای ریخته‌گری شمشیر، زره و سرپیکان در اسلحه‌سازی.',
+    description: 'استخراج سنگ آهن برای آموزش سربازان، پژوهش‌ها و آزادسازی سرداران.',
     passiveBuffLabel: '+۴۵ آهن در ساعت در هر سطح (رشد تصاعدی)',
     baseCost: { food: 90, wood: 110, stone: 110, iron: 45, gold: 0 },
-    costMultiplier: 1.31,
-    baseTimeSec: 16,
-    timeMultiplier: 1.25,
-    produces: 'iron',
-    baseProductionPerHour: 95,
-    slotPosition: { x: 24, y: 88 },
+    costMultiplier: 1.31, baseTimeSec: 15, timeMultiplier: 1.25,
+    produces: 'iron', baseProductionPerHour: 100,
+    villagePos: { x: 1358, y: 434 },
   },
   gold_mint: {
-    id: 'gold_mint',
-    name: 'ضرابخانه طلا',
-    zone: 'outer',
-    maxLevel: 40,
-    unlockCitadelLevel: 11, // Scarce late-game Gold Mint unlocked from Era 2+
+    id: 'gold_mint', name: 'ضرابخانه طلا', zone: 'outer', maxLevel: 40, unlockCitadelLevel: 11,
     image: './assets/buildings/gold_mint.png',
-    description: 'ضرب سکه دریک طلای کمیاب شاهنشاهی. تنها منبع تولید داخلی طلا در مراحل پیشرفته.',
-    passiveBuffLabel: '+۱.۵ طلا در ساعت در هر سطح (منبع بسیار کمیاب)',
+    description: 'تولید اندک اما پایدار سکه طلای کمیاب؛ از عصر دوم (ارگ سطح ۱۱) باز می‌شود.',
+    passiveBuffLabel: '+۱.۵ طلا در ساعت در هر سطح (بسیار کمیاب)',
     baseCost: { food: 650, wood: 900, stone: 1200, iron: 800, gold: 10 },
-    costMultiplier: 1.42,
-    baseTimeSec: 45,
-    timeMultiplier: 1.32,
-    produces: 'gold',
-    baseProductionPerHour: 2.5,
-    slotPosition: { x: 76, y: 88 },
+    costMultiplier: 1.42, baseTimeSec: 40, timeMultiplier: 1.32,
+    produces: 'gold', baseProductionPerHour: 2.5,
+    villagePos: { x: 1212, y: 558 },
   },
 };
 
@@ -687,996 +522,458 @@ export const OUTER_BUILDING_IDS: BuildingId[] = Object.values(BUILDINGS)
   .filter((b) => b.zone === 'outer')
   .map((b) => b.id);
 
+export const ALL_NON_CITADEL_IDS: BuildingId[] = (Object.keys(BUILDINGS) as BuildingId[]).filter(
+  (id) => id !== 'citadel'
+);
+
 export const FOOD_SLOT_IDS: BuildingId[] = ['hunting_lodge', 'pasture', 'farm_north', 'farm_south'];
 
-// ===== 16 TROOPS (4 Categories x 4 Eras) =====
+// ===== DIVERSE, NON-REPETITIVE CITADEL PREREQUISITES (Lv 2..40) =====
+const CITADEL_PREREQ_ROTATION: BuildingId[][] = [
+  ['wall'], // Lv 2: Wall max (1)
+  ['granary', 'farm_north'], // Lv 3: Granary & Wheat Farm max (2)
+  ['academy', 'warehouse'], // Lv 4: Academy & Warehouse max (3)
+  ['infirmary', 'infantry_barracks'], // Lv 5: Infirmary & Infantry Barracks max (4)
+  ['market', 'quarry'], // Lv 6: Market & Quarry max (5)
+  ['court', 'archery_range'], // Lv 7: Royal Court & Archery max (6)
+  ['stables', 'iron_mine'], // Lv 8: Stables & Iron Mine max (7)
+  ['siege_workshop', 'lumber_mill'], // Lv 9: Siege Workshop & Lumber Mill max (8)
+  ['wall', 'academy', 'infirmary'], // Lv 10: Fortification & Wisdom push (9)
+  ['wall', 'court', 'granary'], // Lv 11 (Era 2 Gate): Max 10
+];
+
+export function getCitadelPrerequisites(targetLevel: number): { buildingId: BuildingId; level: number }[] {
+  if (targetLevel <= 1) return [];
+  const maxAllowed = targetLevel - 1;
+
+  // FINAL LEVEL 40 REQUIREMENT: ALL 19 other inner & outer buildings MUST be at Max Level (39)!
+  if (targetLevel === MAX_CITADEL_LEVEL) {
+    return ALL_NON_CITADEL_IDS.map((buildingId) => ({ buildingId, level: maxAllowed }));
+  }
+
+  // Diverse rotating challenges for levels 2..39
+  const patternIndex = (targetLevel - 2) % CITADEL_PREREQ_ROTATION.length;
+  const chosen = [...CITADEL_PREREQ_ROTATION[patternIndex]];
+
+  // On Era milestones (21, 31) also include Gold Mint + Royal Court for true empire readiness
+  if (targetLevel === 21 || targetLevel === 31) {
+    if (!chosen.includes('court')) chosen.push('court');
+    if (!chosen.includes('gold_mint')) chosen.push('gold_mint');
+  } else if (targetLevel >= 14 && targetLevel % 5 === 0) {
+    chosen.push('farm_south');
+  }
+
+  return chosen
+    .filter((id) => maxAllowed >= BUILDINGS[id].unlockCitadelLevel)
+    .map((buildingId) => ({ buildingId, level: maxAllowed }));
+}
+
+// ===== 16 TROOPS (Trained ONLY with Main Resources + Academy Research; Gold for High-Tier Era 3/4 Elites!) =====
 export const TROOPS: Record<TroopId, TroopDefinition> = {
-  // INFANTRY
   infantry_1: {
-    id: 'infantry_1',
-    name: 'نیزه‌دار مادی',
-    category: 'infantry',
-    barracksId: 'infantry_barracks',
-    era: 1,
+    id: 'infantry_1', name: 'نیزه‌دار مادی', category: 'infantry', barracksId: 'infantry_barracks', era: 1,
     requiredResearch: 'tech_infantry_1',
-    requiredWeaponId: 'infantry_1',
-    weaponName: 'نیزه مفرغی و سپر ترکه',
-    weaponCost: { food: 0, wood: 14, stone: 0, iron: 8, gold: 0 },
-    weaponCraftTimeSec: 4,
-    trainCost: { food: 22, wood: 8, stone: 0, iron: 6, gold: 0 },
-    trainTimeSec: 5,
-    foodSupply: 1,
-    attack: 12,
-    defense: 16,
-    siegePower: 1,
-    image: './assets/troops/infantry_1.png',
-    description: 'سربازان استوار پیاده ماد؛ ارزان، پرشمار و خط مقدم دفاعی شهر.',
+    trainCost: { food: 26, wood: 18, stone: 0, iron: 12, gold: 0 }, trainTimeSec: 5,
+    foodSupply: 1, attack: 12, defense: 16, siegePower: 1, image: './assets/troops/infantry_1.png',
+    description: 'پیاده‌نظام خط مقدم ماد؛ +۴۰٪ قدرت بیشتر در برابر سواره‌نظام دشمن.',
   },
   infantry_2: {
-    id: 'infantry_2',
-    name: 'گارد جاویدان',
-    category: 'infantry',
-    barracksId: 'infantry_barracks',
-    era: 2,
+    id: 'infantry_2', name: 'گارد جاویدان', category: 'infantry', barracksId: 'infantry_barracks', era: 2,
     requiredResearch: 'tech_infantry_2',
-    requiredWeaponId: 'infantry_2',
-    weaponName: 'نیزه زرین و زره پولادی جاویدان',
-    weaponCost: { food: 0, wood: 26, stone: 0, iron: 24, gold: 0 },
-    weaponCraftTimeSec: 9,
-    trainCost: { food: 55, wood: 16, stone: 0, iron: 22, gold: 0 },
-    trainTimeSec: 11,
-    foodSupply: 2,
-    attack: 30,
-    defense: 38,
-    siegePower: 2,
-    image: './assets/troops/infantry_2.png',
-    description: 'سپاه نخبه ده‌هزار نفری هخامنشی با انضباط و مقاومت افسانه‌ای.',
+    trainCost: { food: 65, wood: 35, stone: 0, iron: 42, gold: 0 }, trainTimeSec: 11,
+    foodSupply: 2, attack: 30, defense: 38, siegePower: 2, image: './assets/troops/infantry_2.png',
+    description: 'سپاه نخبه هخامنشی با استقامت بالا و برتری +۴۰٪ در برابر سواره‌نظام.',
   },
   infantry_3: {
-    id: 'infantry_3',
-    name: 'شمشیرزن اشکانی',
-    category: 'infantry',
-    barracksId: 'infantry_barracks',
-    era: 3,
+    id: 'infantry_3', name: 'شمشیرزن اشکانی', category: 'infantry', barracksId: 'infantry_barracks', era: 3,
     requiredResearch: 'tech_infantry_3',
-    requiredWeaponId: 'infantry_3',
-    weaponName: 'شمشیر خمیده و زره لایه‌ای',
-    weaponCost: { food: 0, wood: 35, stone: 0, iron: 52, gold: 0 },
-    weaponCraftTimeSec: 15,
-    trainCost: { food: 110, wood: 25, stone: 0, iron: 48, gold: 0 },
-    trainTimeSec: 18,
-    foodSupply: 2,
-    attack: 64,
-    defense: 72,
-    siegePower: 3,
-    image: './assets/troops/infantry_3.png',
-    description: 'جنگجویان نزدیک‌رزم اشکانی برای درهم شکستن آرایش پیاده‌نظام روم.',
+    trainCost: { food: 130, wood: 55, stone: 0, iron: 95, gold: 0.2 }, trainTimeSec: 18,
+    foodSupply: 2, attack: 64, defense: 72, siegePower: 3, image: './assets/troops/infantry_3.png',
+    description: 'جنگجویان نزدیک‌رزم پارت؛ شکارچی سواره‌نظام و ستون دفاعی شهر.',
   },
   infantry_4: {
-    id: 'infantry_4',
-    name: 'پیاده‌نظام سنگین ساسانی',
-    category: 'infantry',
-    barracksId: 'infantry_barracks',
-    era: 4,
+    id: 'infantry_4', name: 'پیاده‌نظام سنگین ساسانی', category: 'infantry', barracksId: 'infantry_barracks', era: 4,
     requiredResearch: 'tech_infantry_4',
-    requiredWeaponId: 'infantry_4',
-    weaponName: 'تبرزین فولادی و جوشن شاهی',
-    weaponCost: { food: 0, wood: 50, stone: 0, iron: 95, gold: 0 },
-    weaponCraftTimeSec: 24,
-    trainCost: { food: 210, wood: 40, stone: 0, iron: 90, gold: 0 },
-    trainTimeSec: 28,
-    foodSupply: 3,
-    attack: 125,
-    defense: 150,
-    siegePower: 5,
-    image: './assets/troops/infantry_4.png',
-    description: 'سنگین‌اسلحه‌های گارد دیلمی و ساسانی؛ نفوذناپذیر در برابر هجوم.',
+    trainCost: { food: 250, wood: 80, stone: 0, iron: 175, gold: 0.5 }, trainTimeSec: 28,
+    foodSupply: 3, attack: 125, defense: 150, siegePower: 5, image: './assets/troops/infantry_4.png',
+    description: 'سنگین‌اسلحه‌های شکست‌ناپذیر تیسفون با زره فولادی کامل.',
   },
-
-  // ARCHERS
   archer_1: {
-    id: 'archer_1',
-    name: 'کماندار کوهستان',
-    category: 'archer',
-    barracksId: 'archery_range',
-    era: 1,
+    id: 'archer_1', name: 'کماندار کوهستان', category: 'archer', barracksId: 'archery_range', era: 1,
     requiredResearch: 'tech_archer_1',
-    requiredWeaponId: 'archer_1',
-    weaponName: 'کمان چوبی و ترکش تیر',
-    weaponCost: { food: 0, wood: 18, stone: 0, iron: 6, gold: 0 },
-    weaponCraftTimeSec: 4,
-    trainCost: { food: 20, wood: 14, stone: 0, iron: 5, gold: 0 },
-    trainTimeSec: 5,
-    foodSupply: 1,
-    attack: 17,
-    defense: 9,
-    siegePower: 1,
-    image: './assets/troops/archer_1.png',
-    description: 'تیراندازان تیزبین زاگرس که پیش از درگیری صف دشمن را می‌کاهند.',
+    trainCost: { food: 24, wood: 26, stone: 0, iron: 10, gold: 0 }, trainTimeSec: 5,
+    foodSupply: 1, attack: 17, defense: 9, siegePower: 1, image: './assets/troops/archer_1.png',
+    description: 'تیراندازان تیزبین؛ +۴۰٪ قدرت بیشتر در برابر پیاده‌نظام دشمن.',
   },
   archer_2: {
-    id: 'archer_2',
-    name: 'کماندار پارسی',
-    category: 'archer',
-    barracksId: 'archery_range',
-    era: 2,
+    id: 'archer_2', name: 'کماندار پارسی', category: 'archer', barracksId: 'archery_range', era: 2,
     requiredResearch: 'tech_archer_2',
-    requiredWeaponId: 'archer_2',
-    weaponName: 'کمان مرکب پارسی و پیکان مفرغی',
-    weaponCost: { food: 0, wood: 36, stone: 0, iron: 18, gold: 0 },
-    weaponCraftTimeSec: 9,
-    trainCost: { food: 48, wood: 30, stone: 0, iron: 16, gold: 0 },
-    trainTimeSec: 10,
-    foodSupply: 1,
-    attack: 39,
-    defense: 20,
-    siegePower: 2,
-    image: './assets/troops/archer_2.png',
-    description: 'رگبار بی‌امان تیرهای پارسی که آسمان میدان نبرد را تاریک می‌کند.',
+    trainCost: { food: 56, wood: 58, stone: 0, iron: 32, gold: 0 }, trainTimeSec: 10,
+    foodSupply: 1, attack: 39, defense: 20, siegePower: 2, image: './assets/troops/archer_2.png',
+    description: 'رگبار بی‌امان تیرهای پارسی؛ کابوس صفوف پیاده‌نظام دشمن.',
   },
   archer_3: {
-    id: 'archer_3',
-    name: 'تیرانداز کمان‌دار اشکانی',
-    category: 'archer',
-    barracksId: 'archery_range',
-    era: 3,
+    id: 'archer_3', name: 'تیرانداز کمان‌دار اشکانی', category: 'archer', barracksId: 'archery_range', era: 3,
     requiredResearch: 'tech_archer_3',
-    requiredWeaponId: 'archer_3',
-    weaponName: 'کمان شاخ‌دار و تیر زره‌شکاف',
-    weaponCost: { food: 0, wood: 64, stone: 0, iron: 40, gold: 0 },
-    weaponCraftTimeSec: 15,
-    trainCost: { food: 98, wood: 55, stone: 0, iron: 36, gold: 0 },
-    trainTimeSec: 17,
-    foodSupply: 2,
-    attack: 82,
-    defense: 42,
-    siegePower: 3,
-    image: './assets/troops/archer_3.png',
-    description: 'تیراندازان زبده با تیرهای زره‌شکاف برای شکافتن سپرهای رومی.',
+    trainCost: { food: 115, wood: 110, stone: 0, iron: 72, gold: 0.2 }, trainTimeSec: 17,
+    foodSupply: 2, attack: 82, defense: 42, siegePower: 3, image: './assets/troops/archer_3.png',
+    description: 'تیراندازان زره‌شکاف برای درهم کوبیدن سپرهای پیاده‌نظام سنگین.',
   },
   archer_4: {
-    id: 'archer_4',
-    name: 'کماندار نخبه ساسانی',
-    category: 'archer',
-    barracksId: 'archery_range',
-    era: 4,
+    id: 'archer_4', name: 'کماندار نخبه ساسانی', category: 'archer', barracksId: 'archery_range', era: 4,
     requiredResearch: 'tech_archer_4',
-    requiredWeaponId: 'archer_4',
-    weaponName: 'کمان شاهی و تیرهای آتشین',
-    weaponCost: { food: 0, wood: 110, stone: 0, iron: 72, gold: 0 },
-    weaponCraftTimeSec: 23,
-    trainCost: { food: 185, wood: 90, stone: 0, iron: 65, gold: 0 },
-    trainTimeSec: 26,
-    foodSupply: 2,
-    attack: 168,
-    defense: 84,
-    siegePower: 6,
-    image: './assets/troops/archer_4.png',
-    description: 'نخبگان کماندار دربار ساسانی با تیرهای آتش‌زا و دقت مرگبار.',
+    trainCost: { food: 220, wood: 185, stone: 0, iron: 130, gold: 0.5 }, trainTimeSec: 26,
+    foodSupply: 2, attack: 168, defense: 84, siegePower: 6, image: './assets/troops/archer_4.png',
+    description: 'نخبگان کماندار دربار انوشیروان با تیرهای آتش‌زا و دقت مرگبار.',
   },
-
-  // CAVALRY
   cavalry_1: {
-    id: 'cavalry_1',
-    name: 'سوارکار چابک مادی',
-    category: 'cavalry',
-    barracksId: 'stables',
-    era: 1,
+    id: 'cavalry_1', name: 'سوارکار چابک مادی', category: 'cavalry', barracksId: 'stables', era: 1,
     requiredResearch: 'tech_cavalry_1',
-    requiredWeaponId: 'cavalry_1',
-    weaponName: 'زوبین و زین چرمی نیسایی',
-    weaponCost: { food: 0, wood: 20, stone: 0, iron: 16, gold: 0 },
-    weaponCraftTimeSec: 7,
-    trainCost: { food: 48, wood: 14, stone: 0, iron: 14, gold: 0 },
-    trainTimeSec: 8,
-    foodSupply: 2,
-    attack: 26,
-    defense: 19,
-    siegePower: 2,
-    image: './assets/troops/cavalry_1.png',
-    description: 'سواران پرشتاب دشت نیسا؛ مرگبار در حمله به جناحین دشمن.',
+    trainCost: { food: 54, wood: 30, stone: 0, iron: 26, gold: 0 }, trainTimeSec: 8,
+    foodSupply: 2, attack: 26, defense: 19, siegePower: 2, image: './assets/troops/cavalry_1.png',
+    description: 'سواران سریع دشت نیسا؛ +۴۰٪ قدرت بیشتر در برابر کمانداران دشمن.',
   },
   cavalry_2: {
-    id: 'cavalry_2',
-    name: 'گردونه‌ران هخامنشی',
-    category: 'cavalry',
-    barracksId: 'stables',
-    era: 2,
+    id: 'cavalry_2', name: 'گردونه‌ران هخامنشی', category: 'cavalry', barracksId: 'stables', era: 2,
     requiredResearch: 'tech_cavalry_2',
-    requiredWeaponId: 'cavalry_2',
-    weaponName: 'گردونه داس‌دار مفرغی',
-    weaponCost: { food: 0, wood: 55, stone: 0, iron: 42, gold: 0 },
-    weaponCraftTimeSec: 14,
-    trainCost: { food: 115, wood: 45, stone: 0, iron: 36, gold: 0 },
-    trainTimeSec: 16,
-    foodSupply: 3,
-    attack: 62,
-    defense: 46,
-    siegePower: 4,
-    image: './assets/troops/cavalry_2.png',
-    description: 'ارابه‌های جنگی داس‌دار برای درهم کوبیدن فالانکس پیاده دشمن.',
+    trainCost: { food: 135, wood: 90, stone: 0, iron: 72, gold: 0 }, trainTimeSec: 16,
+    foodSupply: 3, attack: 62, defense: 46, siegePower: 4, image: './assets/troops/cavalry_2.png',
+    description: 'ارابه‌های جنگی داس‌دار با +۴۰٪ برتری در برابر کمانداران دشمن.',
   },
   cavalry_3: {
-    id: 'cavalry_3',
-    name: 'کماندار سوارکار اشکانی',
-    category: 'cavalry',
-    barracksId: 'stables',
-    era: 3,
+    id: 'cavalry_3', name: 'کماندار سوارکار اشکانی', category: 'cavalry', barracksId: 'stables', era: 3,
     requiredResearch: 'tech_cavalry_3',
-    requiredWeaponId: 'cavalry_3',
-    weaponName: 'کمان سواره و رکاب پارتی',
-    weaponCost: { food: 0, wood: 78, stone: 0, iron: 68, gold: 0 },
-    weaponCraftTimeSec: 20,
-    trainCost: { food: 195, wood: 65, stone: 0, iron: 62, gold: 0 },
-    trainTimeSec: 24,
-    foodSupply: 3,
-    attack: 128,
-    defense: 92,
-    siegePower: 6,
-    image: './assets/troops/cavalry_3.png',
-    description: 'استادان تاکتیک تیراندازی پارتی؛ شکست‌دهندگان لژیون‌های کراسوس در حران.',
+    trainCost: { food: 225, wood: 135, stone: 0, iron: 120, gold: 0.3 }, trainTimeSec: 24,
+    foodSupply: 3, attack: 128, defense: 92, siegePower: 6, image: './assets/troops/cavalry_3.png',
+    description: 'استادان تاکتیک تیراندازی پارتی؛ مرگبار در برابر کمانداران و جناحین.',
   },
   cavalry_4: {
-    id: 'cavalry_4',
-    name: 'اسواران زره‌پوش ساسانی',
-    category: 'cavalry',
-    barracksId: 'stables',
-    era: 4,
+    id: 'cavalry_4', name: 'اسواران زره‌پوش ساسانی', category: 'cavalry', barracksId: 'stables', era: 4,
     requiredResearch: 'tech_cavalry_4',
-    requiredWeaponId: 'cavalry_4',
-    weaponName: 'برگستوان فولادی و نیزه بلند اسواران',
-    weaponCost: { food: 0, wood: 95, stone: 0, iron: 145, gold: 0 },
-    weaponCraftTimeSec: 32,
-    trainCost: { food: 340, wood: 80, stone: 0, iron: 135, gold: 0 },
-    trainTimeSec: 36,
-    foodSupply: 4,
-    attack: 255,
-    defense: 210,
-    siegePower: 10,
-    image: './assets/troops/cavalry_4.png',
-    description: 'شوالیه‌های آهنین ایران باستان؛ اسب و سوار هر دو در فولاد و طلا غرق‌اند.',
+    trainCost: { food: 390, wood: 160, stone: 0, iron: 265, gold: 0.8 }, trainTimeSec: 36,
+    foodSupply: 4, attack: 255, defense: 210, siegePower: 10, image: './assets/troops/cavalry_4.png',
+    description: 'شوالیه‌های آهنین ایران باستان؛ قدرتمندترین سواره‌نظام تاریخ.',
   },
-
-  // SIEGE & WAR ELEPHANTS
   siege_1: {
-    id: 'siege_1',
-    name: 'دژکوب چوبی',
-    category: 'siege',
-    barracksId: 'siege_workshop',
-    era: 1,
+    id: 'siege_1', name: 'دژکوب چوبی', category: 'siege', barracksId: 'siege_workshop', era: 1,
     requiredResearch: 'tech_siege_1',
-    requiredWeaponId: 'siege_1',
-    weaponName: 'تیرک بلوط و سرِ قوچ مفرغی',
-    weaponCost: { food: 0, wood: 60, stone: 20, iron: 25, gold: 0 },
-    weaponCraftTimeSec: 12,
-    trainCost: { food: 55, wood: 65, stone: 20, iron: 22, gold: 0 },
-    trainTimeSec: 14,
-    foodSupply: 3,
-    attack: 24,
-    defense: 28,
-    siegePower: 38,
-    image: './assets/troops/siege_1.png',
-    description: 'نخستین ابزار شکستن دروازه و باروی خشتی دشمنان در محاصره.',
+    trainCost: { food: 65, wood: 110, stone: 35, iron: 42, gold: 0 }, trainTimeSec: 14,
+    foodSupply: 3, attack: 24, defense: 28, siegePower: 38, image: './assets/troops/siege_1.png',
+    description: 'ضروری برای شکستن دروازه و خنثی کردن باف +۵۰٪ دیوار دشمن.',
   },
   siege_2: {
-    id: 'siege_2',
-    name: 'برج محاصره هخامنشی',
-    category: 'siege',
-    barracksId: 'siege_workshop',
-    era: 2,
+    id: 'siege_2', name: 'برج محاصره هخامنشی', category: 'siege', barracksId: 'siege_workshop', era: 2,
     requiredResearch: 'tech_siege_2',
-    requiredWeaponId: 'siege_2',
-    weaponName: 'سازه چرخ‌دار و پل سقوط مفرغی',
-    weaponCost: { food: 0, wood: 120, stone: 45, iron: 55, gold: 0 },
-    weaponCraftTimeSec: 20,
-    trainCost: { food: 120, wood: 110, stone: 40, iron: 48, gold: 0 },
-    trainTimeSec: 24,
-    foodSupply: 4,
-    attack: 58,
-    defense: 75,
-    siegePower: 95,
-    image: './assets/troops/siege_2.png',
-    description: 'برج متحرک زره‌پوش برای عبور سپاهیان از فراز دیوارهای سنگی.',
+    trainCost: { food: 145, wood: 210, stone: 75, iron: 95, gold: 0 }, trainTimeSec: 24,
+    foodSupply: 4, attack: 58, defense: 75, siegePower: 95, image: './assets/troops/siege_2.png',
+    description: 'برج متحرک زره‌پوش برای فتح دژهای سنگی مستحکم.',
   },
   siege_3: {
-    id: 'siege_3',
-    name: 'منجنیق آتشین',
-    category: 'siege',
-    barracksId: 'siege_workshop',
-    era: 3,
+    id: 'siege_3', name: 'منجنیق آتشین', category: 'siege', barracksId: 'siege_workshop', era: 3,
     requiredResearch: 'tech_siege_3',
-    requiredWeaponId: 'siege_3',
-    weaponName: 'بازوی منجنیق و خمپاره‌های نفتی',
-    weaponCost: { food: 0, wood: 195, stone: 95, iron: 95, gold: 0 },
-    weaponCraftTimeSec: 30,
-    trainCost: { food: 200, wood: 185, stone: 90, iron: 85, gold: 0 },
-    trainTimeSec: 34,
-    foodSupply: 5,
-    attack: 145,
-    defense: 90,
-    siegePower: 220,
-    image: './assets/troops/siege_3.png',
-    description: 'پرتاب‌کننده گوی‌های آتشین نفتی برای ویرانی دژها و برج‌های رومی.',
+    trainCost: { food: 240, wood: 350, stone: 170, iron: 170, gold: 0.5 }, trainTimeSec: 34,
+    foodSupply: 5, attack: 145, defense: 90, siegePower: 220, image: './assets/troops/siege_3.png',
+    description: 'پرتاب گوی‌های آتشین نفتی برای ویران کردن برج و باروی دشمن.',
   },
   siege_4: {
-    id: 'siege_4',
-    name: 'فیل جنگی ساسانی',
-    category: 'siege',
-    barracksId: 'siege_workshop',
-    era: 4,
+    id: 'siege_4', name: 'فیل جنگی ساسانی', category: 'siege', barracksId: 'siege_workshop', era: 4,
     requiredResearch: 'tech_siege_4',
-    requiredWeaponId: 'siege_4',
-    weaponName: 'زره فیل و کجاوه جنگی شاهی',
-    weaponCost: { food: 0, wood: 240, stone: 110, iron: 210, gold: 0 },
-    weaponCraftTimeSec: 45,
-    trainCost: { food: 480, wood: 210, stone: 80, iron: 180, gold: 0 },
-    trainTimeSec: 50,
-    foodSupply: 6,
-    attack: 340,
-    defense: 360,
-    siegePower: 460,
-    image: './assets/troops/siege_4.png',
-    description: 'غول‌های زره‌پوش ارتش ساسانی؛ دروازه‌ها و صفوف دشمن را به خاکستر می‌کشند.',
+    trainCost: { food: 540, wood: 410, stone: 180, iron: 360, gold: 1.2 }, trainTimeSec: 50,
+    foodSupply: 6, attack: 340, defense: 360, siegePower: 460, image: './assets/troops/siege_4.png',
+    description: 'غول‌های زره‌پوش ارتش ساسانی با بالاترین قدرت تخریب دیوار و صفوف.',
   },
 };
 
 export const TROOP_IDS: TroopId[] = Object.keys(TROOPS) as TroopId[];
 
-// ===== ACADEMY RESEARCH TREE =====
+// ===== REDESIGNED ACADEMY RESEARCH TREE (2 CLEAR BRANCHES: MILITARY & ECONOMY) =====
 export const RESEARCHES: Record<ResearchId, ResearchDefinition> = {
-  // Unit unlock technologies (16)
-  tech_infantry_1: {
-    id: 'tech_infantry_1',
-    name: 'تاکتیک نیزه‌داری مادی',
-    category: 'units',
-    era: 1,
-    requiredAcademyLevel: 1,
-    maxLevel: 1,
-    baseCost: { food: 80, wood: 80, stone: 50, iron: 40, gold: 0 },
-    baseTimeSec: 10,
-    unlocksTroopId: 'infantry_1',
-    effectDescription: 'باز کردن ساخت و آموزش نیزه‌دار مادی',
+  // === MILITARY BRANCH: 4 Separate Troop-Class Upgrade Researches ===
+  tech_mil_infantry: {
+    id: 'tech_mil_infantry', name: 'ارتقای تخصصی پیاده‌نظام', branch: 'military', subGroup: 'class_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10, targetCategory: 'infantry',
+    baseCost: { food: 180, wood: 140, stone: 100, iron: 160, gold: 0 }, baseTimeSec: 22,
+    effectDescription: '+۵٪ قدرت حمله و دفاع پیاده‌نظام در هر سطح', bonusPerLevel: 0.05,
   },
-  tech_archer_1: {
-    id: 'tech_archer_1',
-    name: 'کمان‌سازی کوهستان',
-    category: 'units',
-    era: 1,
-    requiredAcademyLevel: 1,
-    maxLevel: 1,
-    baseCost: { food: 90, wood: 110, stone: 50, iron: 40, gold: 0 },
-    baseTimeSec: 12,
-    unlocksTroopId: 'archer_1',
-    effectDescription: 'باز کردن ساخت و آموزش کماندار کوهستان',
+  tech_mil_archer: {
+    id: 'tech_mil_archer', name: 'ارتقای تخصصی کمانداران', branch: 'military', subGroup: 'class_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10, targetCategory: 'archer',
+    baseCost: { food: 160, wood: 210, stone: 90, iron: 130, gold: 0 }, baseTimeSec: 22,
+    effectDescription: '+۵٪ قدرت حمله و دفاع کمانداران در هر سطح', bonusPerLevel: 0.05,
   },
-  tech_cavalry_1: {
-    id: 'tech_cavalry_1',
-    name: 'سوارکاری دشت نیسا',
-    category: 'units',
-    era: 1,
-    requiredAcademyLevel: 2,
-    maxLevel: 1,
-    baseCost: { food: 150, wood: 120, stone: 80, iron: 70, gold: 0 },
-    baseTimeSec: 18,
-    unlocksTroopId: 'cavalry_1',
-    effectDescription: 'باز کردن ساخت و آموزش سوارکار چابک مادی',
+  tech_mil_cavalry: {
+    id: 'tech_mil_cavalry', name: 'ارتقای تخصصی سواره‌نظام', branch: 'military', subGroup: 'class_upgrade',
+    era: 1, requiredAcademyLevel: 2, maxLevel: 10, targetCategory: 'cavalry',
+    baseCost: { food: 230, wood: 160, stone: 100, iron: 180, gold: 0 }, baseTimeSec: 26,
+    effectDescription: '+۵٪ قدرت حمله و دفاع سواره‌نظام در هر سطح', bonusPerLevel: 0.05,
   },
-  tech_siege_1: {
-    id: 'tech_siege_1',
-    name: 'مهندسی دژکوب اولیه',
-    category: 'units',
-    era: 1,
-    requiredAcademyLevel: 3,
-    maxLevel: 1,
-    baseCost: { food: 170, wood: 200, stone: 130, iron: 90, gold: 0 },
-    baseTimeSec: 22,
-    unlocksTroopId: 'siege_1',
-    effectDescription: 'باز کردن ساخت و آموزش دژکوب چوبی برای شکستن باروی دشمن',
+  tech_mil_siege: {
+    id: 'tech_mil_siege', name: 'ارتقای تجهیزات محاصره و فیل', branch: 'military', subGroup: 'class_upgrade',
+    era: 1, requiredAcademyLevel: 2, maxLevel: 10, targetCategory: 'siege',
+    baseCost: { food: 200, wood: 240, stone: 190, iron: 190, gold: 0 }, baseTimeSec: 28,
+    effectDescription: '+۶٪ قدرت محاصره و تخریب دیوار تجهیزات محاصره در هر سطح', bonusPerLevel: 0.06,
   },
 
-  // Era 2
-  tech_infantry_2: {
-    id: 'tech_infantry_2',
-    name: 'آیین گارد جاویدان',
-    category: 'units',
-    era: 2,
-    requiredAcademyLevel: 10,
-    maxLevel: 1,
-    baseCost: { food: 900, wood: 800, stone: 600, iron: 700, gold: 0 },
-    baseTimeSec: 60,
-    unlocksTroopId: 'infantry_2',
-    effectDescription: 'باز کردن ساخت و آموزش گارد جاویدان هخامنشی',
-  },
-  tech_archer_2: {
-    id: 'tech_archer_2',
-    name: 'کمان مرکب پارسی',
-    category: 'units',
-    era: 2,
-    requiredAcademyLevel: 11,
-    maxLevel: 1,
-    baseCost: { food: 950, wood: 1100, stone: 600, iron: 650, gold: 0 },
-    baseTimeSec: 65,
-    unlocksTroopId: 'archer_2',
-    effectDescription: 'باز کردن ساخت و آموزش کماندار پارسی',
-  },
-  tech_cavalry_2: {
-    id: 'tech_cavalry_2',
-    name: 'گردونه‌های داس‌دار',
-    category: 'units',
-    era: 2,
-    requiredAcademyLevel: 12,
-    maxLevel: 1,
-    baseCost: { food: 1200, wood: 1300, stone: 750, iron: 900, gold: 0 },
-    baseTimeSec: 80,
-    unlocksTroopId: 'cavalry_2',
-    effectDescription: 'باز کردن ساخت و آموزش گردونه‌ران هخامنشی',
-  },
-  tech_siege_2: {
-    id: 'tech_siege_2',
-    name: 'معماری برج محاصره',
-    category: 'units',
-    era: 2,
-    requiredAcademyLevel: 13,
-    maxLevel: 1,
-    baseCost: { food: 1350, wood: 1650, stone: 1000, iron: 1050, gold: 0 },
-    baseTimeSec: 95,
-    unlocksTroopId: 'siege_2',
-    effectDescription: 'باز کردن ساخت و آموزش برج محاصره هخامنشی',
-  },
+  // === MILITARY BRANCH: 16 Unit Unlocks ===
+  tech_infantry_1: { id: 'tech_infantry_1', name: 'بازگشایی نیزه‌دار مادی', branch: 'military', subGroup: 'unit_unlock', era: 1, requiredAcademyLevel: 1, maxLevel: 1, baseCost: { food: 80, wood: 80, stone: 50, iron: 40, gold: 0 }, baseTimeSec: 10, unlocksTroopId: 'infantry_1', effectDescription: 'باز کردن آموزش نیزه‌دار مادی در پادگان پیاده‌نظام' },
+  tech_archer_1: { id: 'tech_archer_1', name: 'بازگشایی کماندار کوهستان', branch: 'military', subGroup: 'unit_unlock', era: 1, requiredAcademyLevel: 1, maxLevel: 1, baseCost: { food: 90, wood: 110, stone: 50, iron: 40, gold: 0 }, baseTimeSec: 12, unlocksTroopId: 'archer_1', effectDescription: 'باز کردن آموزش کماندار کوهستان در تیراندازخانه' },
+  tech_cavalry_1: { id: 'tech_cavalry_1', name: 'بازگشایی سوارکار چابک مادی', branch: 'military', subGroup: 'unit_unlock', era: 1, requiredAcademyLevel: 1, maxLevel: 1, baseCost: { food: 140, wood: 110, stone: 70, iron: 65, gold: 0 }, baseTimeSec: 15, unlocksTroopId: 'cavalry_1', effectDescription: 'باز کردن آموزش سوارکار چابک در اصطبل' },
+  tech_siege_1: { id: 'tech_siege_1', name: 'بازگشایی دژکوب چوبی', branch: 'military', subGroup: 'unit_unlock', era: 1, requiredAcademyLevel: 2, maxLevel: 1, baseCost: { food: 160, wood: 190, stone: 120, iron: 85, gold: 0 }, baseTimeSec: 20, unlocksTroopId: 'siege_1', effectDescription: 'باز کردن ساخت دژکوب چوبی برای شکستن دیوار دشمن' },
+  tech_infantry_2: { id: 'tech_infantry_2', name: 'بازگشایی گارد جاویدان', branch: 'military', subGroup: 'unit_unlock', era: 2, requiredAcademyLevel: 10, maxLevel: 1, baseCost: { food: 900, wood: 800, stone: 600, iron: 700, gold: 0 }, baseTimeSec: 60, unlocksTroopId: 'infantry_2', effectDescription: 'باز کردن آموزش گارد جاویدان هخامنشی' },
+  tech_archer_2: { id: 'tech_archer_2', name: 'بازگشایی کماندار پارسی', branch: 'military', subGroup: 'unit_unlock', era: 2, requiredAcademyLevel: 11, maxLevel: 1, baseCost: { food: 950, wood: 1100, stone: 600, iron: 650, gold: 0 }, baseTimeSec: 65, unlocksTroopId: 'archer_2', effectDescription: 'باز کردن آموزش کماندار پارسی' },
+  tech_cavalry_2: { id: 'tech_cavalry_2', name: 'بازگشایی گردونه‌ران هخامنشی', branch: 'military', subGroup: 'unit_unlock', era: 2, requiredAcademyLevel: 12, maxLevel: 1, baseCost: { food: 1200, wood: 1300, stone: 750, iron: 900, gold: 0 }, baseTimeSec: 80, unlocksTroopId: 'cavalry_2', effectDescription: 'باز کردن آموزش گردونه‌ران داس‌دار' },
+  tech_siege_2: { id: 'tech_siege_2', name: 'بازگشایی برج محاصره', branch: 'military', subGroup: 'unit_unlock', era: 2, requiredAcademyLevel: 13, maxLevel: 1, baseCost: { food: 1350, wood: 1650, stone: 1000, iron: 1050, gold: 0 }, baseTimeSec: 95, unlocksTroopId: 'siege_2', effectDescription: 'باز کردن آموزش برج محاصره هخامنشی' },
+  tech_infantry_3: { id: 'tech_infantry_3', name: 'بازگشایی شمشیرزن اشکانی', branch: 'military', subGroup: 'unit_unlock', era: 3, requiredAcademyLevel: 19, maxLevel: 1, baseCost: { food: 4200, wood: 3600, stone: 2800, iron: 4100, gold: 0 }, baseTimeSec: 180, unlocksTroopId: 'infantry_3', effectDescription: 'باز کردن آموزش شمشیرزن اشکانی' },
+  tech_archer_3: { id: 'tech_archer_3', name: 'بازگشایی تیرانداز اشکانی', branch: 'military', subGroup: 'unit_unlock', era: 3, requiredAcademyLevel: 20, maxLevel: 1, baseCost: { food: 4500, wood: 4800, stone: 2800, iron: 3900, gold: 0 }, baseTimeSec: 195, unlocksTroopId: 'archer_3', effectDescription: 'باز کردن آموزش تیرانداز کمان‌دار اشکانی' },
+  tech_cavalry_3: { id: 'tech_cavalry_3', name: 'بازگشایی کماندار سوارکار', branch: 'military', subGroup: 'unit_unlock', era: 3, requiredAcademyLevel: 21, maxLevel: 1, baseCost: { food: 5500, wood: 5200, stone: 3400, iron: 4900, gold: 0 }, baseTimeSec: 220, unlocksTroopId: 'cavalry_3', effectDescription: 'باز کردن آموزش کماندار سوارکار اشکانی' },
+  tech_siege_3: { id: 'tech_siege_3', name: 'بازگشایی منجنیق آتشین', branch: 'military', subGroup: 'unit_unlock', era: 3, requiredAcademyLevel: 22, maxLevel: 1, baseCost: { food: 6000, wood: 6800, stone: 4500, iron: 5400, gold: 0 }, baseTimeSec: 260, unlocksTroopId: 'siege_3', effectDescription: 'باز کردن آموزش منجنیق آتشین' },
+  tech_infantry_4: { id: 'tech_infantry_4', name: 'بازگشایی پیاده سنگین ساسانی', branch: 'military', subGroup: 'unit_unlock', era: 4, requiredAcademyLevel: 28, maxLevel: 1, baseCost: { food: 16000, wood: 14000, stone: 12000, iron: 18500, gold: 0 }, baseTimeSec: 420, unlocksTroopId: 'infantry_4', effectDescription: 'باز کردن آموزش پیاده‌نظام سنگین ساسانی' },
+  tech_archer_4: { id: 'tech_archer_4', name: 'بازگشایی کماندار نخبه ساسانی', branch: 'military', subGroup: 'unit_unlock', era: 4, requiredAcademyLevel: 29, maxLevel: 1, baseCost: { food: 17000, wood: 18000, stone: 12000, iron: 17500, gold: 0 }, baseTimeSec: 450, unlocksTroopId: 'archer_4', effectDescription: 'باز کردن آموزش کماندار نخبه ساسانی' },
+  tech_cavalry_4: { id: 'tech_cavalry_4', name: 'بازگشایی اسواران زره‌پوش', branch: 'military', subGroup: 'unit_unlock', era: 4, requiredAcademyLevel: 30, maxLevel: 1, baseCost: { food: 22000, wood: 19000, stone: 14000, iron: 24000, gold: 0 }, baseTimeSec: 520, unlocksTroopId: 'cavalry_4', effectDescription: 'باز کردن آموزش اسواران زره‌پوش ساسانی' },
+  tech_siege_4: { id: 'tech_siege_4', name: 'بازگشایی فیل جنگی ساسانی', branch: 'military', subGroup: 'unit_unlock', era: 4, requiredAcademyLevel: 31, maxLevel: 1, baseCost: { food: 28000, wood: 24000, stone: 18000, iron: 26000, gold: 0 }, baseTimeSec: 600, unlocksTroopId: 'siege_4', effectDescription: 'باز کردن آموزش فیل جنگی ساسانی' },
 
-  // Era 3
-  tech_infantry_3: {
-    id: 'tech_infantry_3',
-    name: 'شمشیرزنی اشکانی',
-    category: 'units',
-    era: 3,
-    requiredAcademyLevel: 19,
-    maxLevel: 1,
-    baseCost: { food: 4200, wood: 3600, stone: 2800, iron: 4100, gold: 0 },
-    baseTimeSec: 180,
-    unlocksTroopId: 'infantry_3',
-    effectDescription: 'باز کردن ساخت و آموزش شمشیرزن اشکانی',
+  // === ECONOMY BRANCH: 5 Separate Dedicated Resource & Storage Researches ===
+  tech_eco_food: {
+    id: 'tech_eco_food', name: 'افزایش تولید غذا و قنات', branch: 'economy', subGroup: 'resource_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10,
+    baseCost: { food: 140, wood: 130, stone: 110, iron: 50, gold: 0 }, baseTimeSec: 18,
+    effectDescription: '+۶٪ تولید غذا در مزارع، دامداری و شکارگاه در هر سطح', bonusPerLevel: 0.06,
   },
-  tech_archer_3: {
-    id: 'tech_archer_3',
-    name: 'پیکان‌های زره‌شکاف',
-    category: 'units',
-    era: 3,
-    requiredAcademyLevel: 20,
-    maxLevel: 1,
-    baseCost: { food: 4500, wood: 4800, stone: 2800, iron: 3900, gold: 0 },
-    baseTimeSec: 195,
-    unlocksTroopId: 'archer_3',
-    effectDescription: 'باز کردن ساخت و آموزش تیرانداز کمان‌دار اشکانی',
+  tech_eco_stone: {
+    id: 'tech_eco_stone', name: 'افزایش استخراج سنگ', branch: 'economy', subGroup: 'resource_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10,
+    baseCost: { food: 130, wood: 160, stone: 150, iron: 65, gold: 0 }, baseTimeSec: 20,
+    effectDescription: '+۶٪ تولید معدن سنگ در هر سطح', bonusPerLevel: 0.06,
   },
-  tech_cavalry_3: {
-    id: 'tech_cavalry_3',
-    name: 'تاکتیک تیراندازی پارتی',
-    category: 'units',
-    era: 3,
-    requiredAcademyLevel: 21,
-    maxLevel: 1,
-    baseCost: { food: 5500, wood: 5200, stone: 3400, iron: 4900, gold: 0 },
-    baseTimeSec: 220,
-    unlocksTroopId: 'cavalry_3',
-    effectDescription: 'باز کردن ساخت و آموزش کماندار سوارکار اشکانی',
+  tech_eco_iron: {
+    id: 'tech_eco_iron', name: 'افزایش استخراج آهن', branch: 'economy', subGroup: 'resource_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10,
+    baseCost: { food: 150, wood: 140, stone: 140, iron: 130, gold: 0 }, baseTimeSec: 22,
+    effectDescription: '+۶٪ تولید معدن آهن در هر سطح', bonusPerLevel: 0.06,
   },
-  tech_siege_3: {
-    id: 'tech_siege_3',
-    name: 'کیمیای آتش و منجنیق',
-    category: 'units',
-    era: 3,
-    requiredAcademyLevel: 22,
-    maxLevel: 1,
-    baseCost: { food: 6000, wood: 6800, stone: 4500, iron: 5400, gold: 0 },
-    baseTimeSec: 260,
-    unlocksTroopId: 'siege_3',
-    effectDescription: 'باز کردن ساخت و آموزش منجنیق آتشین',
+  tech_eco_wood: {
+    id: 'tech_eco_wood', name: 'افزایش برش چوب و جنگل‌بانی', branch: 'economy', subGroup: 'resource_upgrade',
+    era: 1, requiredAcademyLevel: 1, maxLevel: 10,
+    baseCost: { food: 130, wood: 120, stone: 130, iron: 60, gold: 0 }, baseTimeSec: 18,
+    effectDescription: '+۶٪ تولید کارگاه چوب‌بری در هر سطح', bonusPerLevel: 0.06,
   },
-
-  // Era 4
-  tech_infantry_4: {
-    id: 'tech_infantry_4',
-    name: 'سپاه سنگین‌اسلحه تیسفون',
-    category: 'units',
-    era: 4,
-    requiredAcademyLevel: 28,
-    maxLevel: 1,
-    baseCost: { food: 16000, wood: 14000, stone: 12000, iron: 18500, gold: 0 },
-    baseTimeSec: 420,
-    unlocksTroopId: 'infantry_4',
-    effectDescription: 'باز کردن ساخت و آموزش پیاده‌نظام سنگین ساسانی',
-  },
-  tech_archer_4: {
-    id: 'tech_archer_4',
-    name: 'تیراندازی آتشین شاهی',
-    category: 'units',
-    era: 4,
-    requiredAcademyLevel: 29,
-    maxLevel: 1,
-    baseCost: { food: 17000, wood: 18000, stone: 12000, iron: 17500, gold: 0 },
-    baseTimeSec: 450,
-    unlocksTroopId: 'archer_4',
-    effectDescription: 'باز کردن ساخت و آموزش کماندار نخبه ساسانی',
-  },
-  tech_cavalry_4: {
-    id: 'tech_cavalry_4',
-    name: 'آیین اسواران زره‌پوش',
-    category: 'units',
-    era: 4,
-    requiredAcademyLevel: 30,
-    maxLevel: 1,
-    baseCost: { food: 22000, wood: 19000, stone: 14000, iron: 24000, gold: 0 },
-    baseTimeSec: 520,
-    unlocksTroopId: 'cavalry_4',
-    effectDescription: 'باز کردن ساخت و آموزش اسواران زره‌پوش ساسانی',
-  },
-  tech_siege_4: {
-    id: 'tech_siege_4',
-    name: 'فیل‌بانی و محاصره شاهنشاهی',
-    category: 'units',
-    era: 4,
-    requiredAcademyLevel: 31,
-    maxLevel: 1,
-    baseCost: { food: 28000, wood: 24000, stone: 18000, iron: 26000, gold: 0 },
-    baseTimeSec: 600,
-    unlocksTroopId: 'siege_4',
-    effectDescription: 'باز کردن ساخت و آموزش فیل جنگی ساسانی',
-  },
-
-  // Economy & Military Passives
-  tech_agriculture: {
-    id: 'tech_agriculture',
-    name: 'مهندسی قنات و کشاورزی',
-    category: 'economy',
-    era: 1,
-    requiredAcademyLevel: 1,
-    maxLevel: 10,
-    baseCost: { food: 160, wood: 140, stone: 120, iron: 60, gold: 0 },
-    baseTimeSec: 25,
-    effectDescription: '+۵٪ تولید غذا در هر سطح',
-    bonusPerLevel: 0.05,
-  },
-  tech_masonry: {
-    id: 'tech_masonry',
-    name: 'سنگ‌تراشی و معماری',
-    category: 'economy',
-    era: 1,
-    requiredAcademyLevel: 2,
-    maxLevel: 10,
-    baseCost: { food: 140, wood: 180, stone: 200, iron: 80, gold: 0 },
-    baseTimeSec: 30,
-    effectDescription: '+۵٪ تولید چوب، سنگ و آهن در هر سطح',
-    bonusPerLevel: 0.05,
-  },
-  tech_metallurgy: {
-    id: 'tech_metallurgy',
-    name: 'فولادسازی پارسی',
-    category: 'military',
-    era: 1,
-    requiredAcademyLevel: 2,
-    maxLevel: 10,
-    baseCost: { food: 180, wood: 150, stone: 140, iron: 210, gold: 0 },
-    baseTimeSec: 32,
-    effectDescription: '+۴٪ قدرت حمله تمامی نیروهای ارتش در هر سطح',
-    bonusPerLevel: 0.04,
-  },
-  tech_fortification: {
-    id: 'tech_fortification',
-    name: 'دژسازی و باروبندی',
-    category: 'military',
-    era: 1,
-    requiredAcademyLevel: 2,
-    maxLevel: 10,
-    baseCost: { food: 150, wood: 170, stone: 240, iron: 140, gold: 0 },
-    baseTimeSec: 32,
-    effectDescription: '+۴٪ قدرت دفاعی شهر و دیوارها در هر سطح',
-    bonusPerLevel: 0.04,
-  },
-  tech_medicine: {
-    id: 'tech_medicine',
-    name: 'حکمت و طب جندی‌شاپور',
-    category: 'military',
-    era: 1,
-    requiredAcademyLevel: 3,
-    maxLevel: 10,
-    baseCost: { food: 220, wood: 160, stone: 140, iron: 90, gold: 0 },
-    baseTimeSec: 30,
-    effectDescription: '+۶٪ ظرفیت و سرعت درمان طبیب‌خانه در هر سطح',
-    bonusPerLevel: 0.06,
+  tech_eco_storage: {
+    id: 'tech_eco_storage', name: 'افزایش ظرفیت انبارها', branch: 'economy', subGroup: 'resource_upgrade',
+    era: 1, requiredAcademyLevel: 2, maxLevel: 10,
+    baseCost: { food: 180, wood: 210, stone: 210, iron: 90, gold: 0 }, baseTimeSec: 24,
+    effectDescription: '+۸٪ ظرفیت سقف انبار منابع و انبار غله در هر سطح', bonusPerLevel: 0.08,
   },
 };
 
 export const RESEARCH_IDS: ResearchId[] = Object.keys(RESEARCHES) as ResearchId[];
 
-// ===== FOUR SEASONS (72-HOUR REAL CYCLE) =====
 export const SEASONS: Record<SeasonId, SeasonDefinition> = {
   spring: {
-    id: 'spring',
-    name: 'بهار',
-    durationHours: 72,
-    badgeColor: '#22C55E',
-    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(34, 197, 94, 0.16), transparent 60%)',
-    summary: 'فصل شکوفایی مزارع و افزایش هزینه مصالح ساختمانی.',
-    modifiers: {
-      foodProdMult: 1.25,
-      buildCostMult: 1.1,
-      miningAndBuildSpeedMult: 1.0,
-      troopFoodUpkeepMult: 1.0,
-      marketValueMult: 1.0,
-      siegePowerMult: 1.0,
-      wallDefenseMult: 1.0,
-      cavalryAttackMult: 1.0,
-    },
-    effectsList: [
-      { label: '+۲۵٪ تولید غذا', positive: true },
-      { label: '+۱۰٪ هزینه ارتقای ساختمان‌ها', positive: false },
-    ],
+    id: 'spring', name: 'بهار', durationHours: 3, badgeColor: '#22C55E',
+    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(34, 197, 94, 0.10), transparent 62%)',
+    summary: 'گذار تدریجی به روزهای بلند (~۷ دقیقه روز / ۴ دقیقه شب)؛ +۲۵٪ غذا و +۱۰٪ هزینه ساخت‌وساز.',
+    dayMinutes: 7, nightMinutes: 4,
+    modifiers: { foodProdMult: 1.25, buildCostMult: 1.1, miningAndBuildSpeedMult: 1.0, troopFoodUpkeepMult: 1.0, marketValueMult: 1.0, siegePowerMult: 1.0, wallDefenseMult: 1.0, cavalryAttackMult: 1.0 },
+    effectsList: [{ label: '+۲۵٪ تولید غذا', positive: true }, { label: '+۱۰٪ هزینه ساخت‌وساز', positive: false }, { label: 'چرخه ۱۱ دقیقه‌ای: ~۷ دقیقه روز / ۴ دقیقه شب', positive: true }],
   },
   summer: {
-    id: 'summer',
-    name: 'تابستان',
-    durationHours: 72,
-    badgeColor: '#F59E0B',
-    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.18), transparent 60%)',
-    summary: 'فصل کار پرشتاب معادن و معماران همراه با عطش بیشتر سپاهیان.',
-    modifiers: {
-      foodProdMult: 1.0,
-      buildCostMult: 1.0,
-      miningAndBuildSpeedMult: 1.2,
-      troopFoodUpkeepMult: 1.15,
-      marketValueMult: 1.0,
-      siegePowerMult: 1.0,
-      wallDefenseMult: 1.0,
-      cavalryAttackMult: 1.0,
-    },
-    effectsList: [
-      { label: '+۲۰٪ سرعت معدن‌کاری و ساخت‌وساز', positive: true },
-      { label: '+۱۵٪ مصرف آذوقه ارتش', positive: false },
-    ],
+    id: 'summer', name: 'تابستان', durationHours: 3, badgeColor: '#F59E0B',
+    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.12), transparent 62%)',
+    summary: 'اوج تابستان (۸ دقیقه روز / ۳ دقیقه شب)؛ شتاب +۲۰٪ معادن و ساخت‌وساز، +۱۵٪ مصرف غذای سپاه.',
+    dayMinutes: 8, nightMinutes: 3,
+    modifiers: { foodProdMult: 1.0, buildCostMult: 1.0, miningAndBuildSpeedMult: 1.2, troopFoodUpkeepMult: 1.15, marketValueMult: 1.0, siegePowerMult: 1.0, wallDefenseMult: 1.0, cavalryAttackMult: 1.0 },
+    effectsList: [{ label: '+۲۰٪ سرعت معدن و ساخت', positive: true }, { label: '+۱۵٪ مصرف غذای ارتش', positive: false }, { label: 'اوج روشنایی: ۸ دقیقه روز / ۳ دقیقه شب', positive: true }],
   },
   autumn: {
-    id: 'autumn',
-    name: 'پاییز',
-    durationHours: 72,
-    badgeColor: '#EA580C',
-    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(234, 88, 12, 0.17), transparent 60%)',
-    summary: 'رونق کاروان‌های بازرگانی و دشواری حمل ادوات محاصره در باران.',
-    modifiers: {
-      foodProdMult: 1.0,
-      buildCostMult: 1.0,
-      miningAndBuildSpeedMult: 1.0,
-      troopFoodUpkeepMult: 1.0,
-      marketValueMult: 1.2,
-      siegePowerMult: 0.85,
-      wallDefenseMult: 1.0,
-      cavalryAttackMult: 1.0,
-    },
-    effectsList: [
-      { label: '+۲۰٪ ارزش معاملات بازار', positive: true },
-      { label: '-۱۵٪ قدرت تخریب محاصره', positive: false },
-    ],
+    id: 'autumn', name: 'پاییز', durationHours: 3, badgeColor: '#EA580C',
+    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(234, 88, 12, 0.12), transparent 62%)',
+    summary: 'گذار تدریجی به شب‌های بلندتر (~۷ دقیقه روز / ۴ دقیقه شب)؛ +۲۰٪ سود بازار و -۱۵٪ قدرت محاصره.',
+    dayMinutes: 7, nightMinutes: 4,
+    modifiers: { foodProdMult: 1.0, buildCostMult: 1.0, miningAndBuildSpeedMult: 1.0, troopFoodUpkeepMult: 1.0, marketValueMult: 1.2, siegePowerMult: 0.85, wallDefenseMult: 1.0, cavalryAttackMult: 1.0 },
+    effectsList: [{ label: '+۲۰٪ سود معاملات بازار', positive: true }, { label: '-۱۵٪ قدرت محاصره', positive: false }, { label: 'چرخه ۱۱ دقیقه‌ای: ~۷ دقیقه روز / ۴ دقیقه شب', positive: false }],
   },
   winter: {
-    id: 'winter',
-    name: 'زمستان',
-    durationHours: 72,
-    badgeColor: '#38BDF8',
-    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.2), transparent 60%)',
-    summary: 'سرمای سخت زاگرس؛ دیوارها استوارتر و کارزار سواره‌نظام و کشاورزی دشوار است.',
-    modifiers: {
-      foodProdMult: 0.7,
-      buildCostMult: 1.0,
-      miningAndBuildSpeedMult: 1.0,
-      troopFoodUpkeepMult: 1.0,
-      marketValueMult: 1.0,
-      siegePowerMult: 1.0,
-      wallDefenseMult: 1.2,
-      cavalryAttackMult: 0.75,
-    },
-    effectsList: [
-      { label: '+۲۰٪ دفاع دیوارهای قلعه', positive: true },
-      { label: '-۲۵٪ حمله سواره‌نظام', positive: false },
-      { label: '-۳۰٪ تولید غذا', positive: false },
-    ],
+    id: 'winter', name: 'زمستان', durationHours: 3, badgeColor: '#38BDF8',
+    skyOverlay: 'radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.18), transparent 62%)',
+    summary: 'اوج زمستان (۶ دقیقه روز / ۵ دقیقه شب)؛ دیوارهای استوارتر و کاهش تولید غذا و حمله سواره.',
+    dayMinutes: 6, nightMinutes: 5,
+    modifiers: { foodProdMult: 0.7, buildCostMult: 1.0, miningAndBuildSpeedMult: 1.0, troopFoodUpkeepMult: 1.0, marketValueMult: 1.0, siegePowerMult: 1.0, wallDefenseMult: 1.2, cavalryAttackMult: 0.75 },
+    effectsList: [{ label: 'اوج زمستان: ۶ دقیقه روز / ۵ دقیقه شب', positive: false }, { label: '+۲۰٪ دفاع دیوارها', positive: true }, { label: '-۲۵٪ حمله سواره', positive: false }, { label: '-۳۰٪ تولید غذا', positive: false }],
   },
 };
 
 export const SEASON_ORDER: SeasonId[] = ['spring', 'summer', 'autumn', 'winter'];
 
-// ===== GOVERNANCE STYLES =====
 export const GOVERNANCE_STYLES: Record<GovernanceStyle, GovernanceDefinition> = {
   just: {
-    id: 'just',
-    name: 'پادشاه دادگر',
-    subtitle: 'اتکای تاج‌وتخت بر وفاداری و غیرت سپاهیان',
-    troopCombatMult: 1.15,
-    resourceProdMult: 0.85,
-    trainingSpeedMult: 1.0,
-    pros: ['+۱۵٪ قدرت حمله و دفاع تمامی نیروها'],
-    cons: ['-۱۵٪ سرعت تولید تمامی منابع'],
+    id: 'just', name: 'پادشاه دادگر', subtitle: 'تمرکز بر قدرت رزمی ارتش و روحیه بالای سربازان',
+    troopCombatMult: 1.15, resourceProdMult: 0.85, trainingSpeedMult: 1.0,
+    pros: ['+۱۵٪ قدرت حمله و دفاع تمامی نیروها'], cons: ['-۱۵٪ سرعت تولید منابع'],
   },
   strict: {
-    id: 'strict',
-    name: 'پادشاه سخت‌گیر',
-    subtitle: 'مالیات سنگین و بسیج حداکثری معادن و مزارع',
-    troopCombatMult: 0.85,
-    resourceProdMult: 1.2,
-    trainingSpeedMult: 0.85,
-    pros: ['+۲۰٪ تولید تمامی منابع قلعه'],
-    cons: ['-۱۵٪ قدرت حمله و دفاع نیروها', '-۱۵٪ سرعت آموزش سربازان'],
+    id: 'strict', name: 'پادشاه سخت‌گیر', subtitle: 'تمرکز حداکثری بر مالیات، مزارع و معادن',
+    troopCombatMult: 0.85, resourceProdMult: 1.2, trainingSpeedMult: 0.85,
+    pros: ['+۲۰٪ تولید تمامی منابع قلعه'], cons: ['-۱۵٪ قدرت رزمی نیروها و کاهش سرعت آموزش'],
   },
 };
 
-// ===== HISTORICAL CAMPAIGNS & DIPLOMATIC LETTERS =====
-export const CAMPAIGNS: CampaignStage[] = [
-  {
-    id: 'assyria_1',
-    order: 1,
-    era: 1,
-    empireName: 'امپراتوری آشور',
-    battleTitle: 'گذرگاه زاگرس و دژ آشور',
-    commanderName: 'آشوربانیپال',
-    commanderTitle: 'سردار آهنین نینوا',
-    historicalContext:
-      'سپاهیان آشور دهه‌هاست قبایل ماد را باج‌گذار خود کرده‌اند. اکنون نخستین لشکر متحد ایران برای شکستن حصار مرزی آن‌ها به سوی دژ سنگی غرب می‌تازد.',
-    persianLetter:
-      'ای فرمانده نینوا! دوران باج‌گذاری قبایل ماد به پایان رسیده است. یا دروازه‌های زاگرس را بگشایید، یا نیزه‌داران ما حصارهایتان را به خاک یکسان خواهند کرد.',
-    enemyLetter:
-      'گستاخان کوهستان! نینوا قرن‌هاست شورشیان را زیر سم اسبان له می‌کند. پشت دیوارهای ما منتظرتان هستیم تا طعم واقعی فولاد آشور را بچشید!',
-    enemyWallLevel: 2,
-    requiredSiegePower: 120,
-    enemyPower: { attack: 420, defense: 480, totalUnits: 35 },
-    rewards: { food: 450, wood: 420, stone: 420, iron: 280, gold: 12 },
-  },
-  {
-    id: 'assyria_2',
-    order: 2,
-    era: 1,
-    empireName: 'امپراتوری آشور',
-    battleTitle: 'سقوط باروی نینوا',
-    commanderName: 'سین‌شارایشکون',
-    commanderTitle: 'پادشاه واپسین آشور',
-    historicalContext:
-      'آخرین پایگاه امپراتوری آشور پشت باروهای بلند نینوا سنگر گرفته است. بدون دژکوب‌های کافی، شکافتن این دیوار سنگین و پرهزینه خواهد بود.',
-    persianLetter:
-      'سایه ستم نینوا بر ایران و بابل امروز فرو می‌ریزد. دژکوب‌های ما در برابر دروازه شمالی آماده فرمان حمله هستند.',
-    enemyLetter:
-      'باروهای نینوا هرگز سقوط نکرده‌اند! اگر توان شکستن این دیوارها را ندارید، سپاهتان زیر تیرباران برج‌های ما نابود خواهد شد.',
-    enemyWallLevel: 5,
-    requiredSiegePower: 380,
-    enemyPower: { attack: 1150, defense: 1300, totalUnits: 95 },
-    rewards: { food: 1100, wood: 950, stone: 1050, iron: 720, gold: 22 },
-  },
-  {
-    id: 'greece_1',
-    order: 3,
-    era: 2,
-    empireName: 'اتحادیه یونان',
-    battleTitle: 'تنگه ترموپیل و دژ ساحلی',
-    commanderName: 'لئونیداس',
-    commanderTitle: 'فرمانده اسپارت',
-    historicalContext:
-      'دولت‌شهرهای یونان در تنگه‌ای صخره‌ای و دژ ساحلی به مقاومت برخاسته‌اند. گارد جاویدان و کمانداران پارسی باید دیوار دفاعی هوپلیت‌ها را بشکنند.',
-    persianLetter:
-      'از سوی شاهنشاه پارس به فرمانده اسپارت: سلاح‌های خود را بر زمین بگذارید تا در قلمرو شاهنشاهی با احترام زیست کنید.',
-    enemyLetter:
-      'بیا و آن‌ها را خودت بردار! پشت این صخره‌ها و سپرهای برنزی، هر وجب خاک به بهای خون لشکرت تمام خواهد شد.',
-    enemyWallLevel: 10,
-    requiredSiegePower: 1150,
-    enemyPower: { attack: 3800, defense: 4600, totalUnits: 210 },
-    rewards: { food: 2900, wood: 2600, stone: 2800, iron: 2100, gold: 35 },
-  },
-  {
-    id: 'greece_2',
-    order: 4,
-    era: 2,
-    empireName: 'اتحادیه یونان',
-    battleTitle: 'محاصره آکروپولیس آتن',
-    commanderName: 'تمیستوکلس',
-    commanderTitle: 'استراتگوس آتن',
-    historicalContext:
-      'ناوگان و سپاه آتن پشت استحکامات مرتفع آکروپولیس پناه گرفته‌اند. برج‌های محاصره هخامنشی کلید پیروزی بی‌تلفات در این نبرد تاریخی است.',
-    persianLetter:
-      'آتن به شهرهای ایونیه آتش افکند و اکنون زمان پاسخگویی است. در برابر پرچم درفش شاهنشاهی سر فرود آورید.',
-    enemyLetter:
-      'تا آخرین کماندار و هوپلیت از آتن دفاع می‌کنیم. دیوارهای سنگی ما گورستان گردونه‌های شما خواهد شد!',
-    enemyWallLevel: 15,
-    requiredSiegePower: 2600,
-    enemyPower: { attack: 8600, defense: 10200, totalUnits: 380 },
-    rewards: { food: 6500, wood: 5900, stone: 6200, iron: 4800, gold: 50 },
-  },
-  {
-    id: 'rome_1',
-    order: 5,
-    era: 3,
-    empireName: 'لژیون‌های روم',
-    battleTitle: 'نبرد حران و اردوگاه لژیون',
-    commanderName: 'مارکوس کراسوس',
-    commanderTitle: 'کنسول و سردار روم',
-    historicalContext:
-      'هفت لژیون مجهز روم از فرات عبور کرده و دژ صحرایی حران را برپا ساخته‌اند. کمانداران سوارکار و منجنیق‌های آتشین اشکانی آماده درهم کوبیدن آن‌ها هستند.',
-    persianLetter:
-      'ای کراسوس! طمع تو بر خاک ایران، سرنوشت لژیون‌هایت را در ریگزار حران رقم خواهد زد. پیش از آنکه دیر شود بازگرد.',
-    enemyLetter:
-      'عقاب‌های روم هرگز عقب نمی‌نشینند! پاسخ نامه‌ات را در سلوکیه و پایتخت پارت خواهم داد!',
-    enemyWallLevel: 21,
-    requiredSiegePower: 6400,
-    enemyPower: { attack: 22000, defense: 26000, totalUnits: 620 },
-    rewards: { food: 15000, wood: 14000, stone: 15500, iron: 12500, gold: 75 },
-  },
-  {
-    id: 'rome_2',
-    order: 6,
-    era: 3,
-    empireName: 'لژیون‌های روم',
-    battleTitle: 'دژ مرزی نصیبین',
-    commanderName: 'مارک آنتونی',
-    commanderTitle: 'فرمانده سپاه شرق روم',
-    historicalContext:
-      'روم بزرگ‌ترین لشکرکشی شرقی خود را برای فتح ارمنستان و میان‌رودان سازمان داده است. دژ سنگین نصیبین به منجنیق‌های پرشمار نیاز دارد.',
-    persianLetter:
-      'لژیون‌های پیشین در برابر تیرهای ما دوام نیاوردند؛ دژ نصیبین نیز در برابر آتش منجنیق‌های اشکانی تاب نخواهد آورد.',
-    enemyLetter:
-      'این بار با صد هزار لژیونر و باروهای دوگانه آمده‌ایم. پارت سرانجام برابر شکوه روم زانو خواهد زد.',
-    enemyWallLevel: 26,
-    requiredSiegePower: 13500,
-    enemyPower: { attack: 48000, defense: 56000, totalUnits: 980 },
-    rewards: { food: 30000, wood: 28000, stone: 31000, iron: 25000, gold: 105 },
-  },
-  {
-    id: 'byzantium_1',
-    order: 7,
-    era: 4,
-    empireName: 'بیزانس و هپتالیان',
-    battleTitle: 'نبرد ادسا و شکست امپراتور',
-    commanderName: 'بلیزاریوس',
-    commanderTitle: 'سردار بزرگ بیزانس',
-    historicalContext:
-      'امپراتوری بیزانس در مرزهای غربی دژهای عظیم دارا و ادسا را بنا کرده است. اسواران زره‌پوش و فیل‌های جنگی ساسانی وارد میدان می‌شوند.',
-    persianLetter:
-      'از شاهنشاه ایران و انیران به دربار قسطنطنیه: عهدنامه صلح را شکستید؛ اکنون سپاه اسواران پاسخ این پیمان‌شکنی را خواهد داد.',
-    enemyLetter:
-      'دژهای بیزانس به مهندسی روم نو ساخته شده‌اند. فیل‌های جنگی شما پیش از رسیدن به دروازه‌ها زمین‌گیر خواهند شد.',
-    enemyWallLevel: 32,
-    requiredSiegePower: 28000,
-    enemyPower: { attack: 115000, defense: 138000, totalUnits: 1650 },
-    rewards: { food: 68000, wood: 64000, stone: 72000, iron: 62000, gold: 150 },
-  },
-  {
-    id: 'byzantium_2',
-    order: 8,
-    era: 4,
-    empireName: 'بیزانس و هپتالیان',
-    battleTitle: 'اتحاد هپتالیان و دژ انطاکیه',
-    commanderName: 'آخشونوار و ژوستینین',
-    commanderTitle: 'ائتلاف دو جبهه شرق و غرب',
-    historicalContext:
-      'بزرگ‌ترین آزمون شاهنشاهی ساسانی: ائتلاف سواران هپتالی و قلعه‌های بیزانس. پیروزی در این نبرد، نام شما را به عنوان بزرگ‌ترین شاهنشاه تاریخ جاودان می‌کند.',
-    persianLetter:
-      'ایرانشهر از دو سو در محاصره است، اما درفش کاویانی هرگز خم نمی‌شود. تمام قدرت فیل‌خانه و اسواران ما امروز تاریخ را خواهد نوشت.',
-    enemyLetter:
-      'هیچ امپراتوری در تاریخ در دو جبهه پیروز نشده است. امروز پایان شکوه تیسفون خواهد بود!',
-    enemyWallLevel: 38,
-    requiredSiegePower: 56000,
-    enemyPower: { attack: 240000, defense: 290000, totalUnits: 2800 },
-    rewards: { food: 150000, wood: 140000, stone: 155000, iron: 135000, gold: 260 },
-  },
-];
-
-// ===== RANDOM ECONOMIC DILEMMAS (ROYAL COURT) =====
 export const ECONOMIC_DILEMMAS: EconomicDilemma[] = [
   {
-    id: 'silk_caravan',
-    title: 'کاروان ابریشم جاده شاهی',
-    sender: 'وزیر خزانه‌داری',
-    description:
-      'کاروانی بزرگ از بازرگانان شرق به دروازه شهر رسیده است. می‌توانیم مالیات سنگین بگیریم یا با اهدای آذوقه، قرارداد طلا ببندیم.',
+    id: 'silk_caravan', title: 'کاروان ابریشم جاده شاهی', sender: 'وزیر خزانه‌داری',
+    description: 'کاروانی بزرگ از بازرگانان به دروازه شهر رسیده است. می‌توانیم مصالح بگیریم یا با اهدای غذا، سکه طلا به دست آوریم.',
     options: [
-      {
-        id: 'tax',
-        label: 'دریافت عوارض مصالح و آهن (+سنگ و آهن)',
-        outcomeText: 'کاروان عوارض خود را با شمش آهن و سنگ مرمر پرداخت کرد.',
-        resourceDelta: { stone: 420, iron: 320 },
-      },
-      {
-        id: 'trade_gold',
-        label: 'معامله آذوقه در برابر سکه طلا (-۴۰۰ غذا، +۱۴ طلا)',
-        outcomeText: 'بازرگانان از مهمان‌نوازی شما خشنود شدند و ۱۴ سکه طلای ناب پیشکش کردند.',
-        resourceDelta: { food: -400, gold: 14 },
-      },
+      { id: 'tax', label: 'دریافت عوارض مصالح (+۴۲۰ سنگ و +۳۲۰ آهن)', outcomeText: 'کاروان عوارض خود را با شمش آهن و سنگ پرداخت کرد.', resourceDelta: { stone: 420, iron: 320 } },
+      { id: 'trade_gold', label: 'معامله غذا در برابر طلا (-۴۰۰ غذا، +۱۴ طلا)', outcomeText: 'بازرگانان ۱۴ سکه طلای ناب به خزانه تقدیم کردند.', resourceDelta: { food: -400, gold: 14 } },
     ],
   },
   {
-    id: 'qanat_repair',
-    title: 'خشکسالی قنات‌های حومه',
-    sender: 'معمار باشی',
-    description:
-      'بخشی از قنات‌های مزارع ریزش کرده است. ترمیم فوری نیازمند سنگ و چوب است اما برداشت عظیم غذا را تضمین می‌کند.',
+    id: 'qanat_repair', title: 'ترمیم قنات‌های دشت', sender: 'معمار باشی',
+    description: 'بخشی از قنات‌های آبیاری مزارع ریزش کرده است. با خرج چوب و سنگ می‌توانید برداشت غذای شهر را دوچندان کنید.',
     options: [
-      {
-        id: 'repair',
-        label: 'ترمیم فوری قنات (-۲۵۰ چوب و -۲۵۰ سنگ، +۹۵۰ غذا)',
-        outcomeText: 'آب زلال بار دیگر به مزارع جاری شد و انبار غله لبریز گشت.',
-        resourceDelta: { wood: -250, stone: -250, food: 950 },
-      },
-      {
-        id: 'ration',
-        label: 'جیره‌بندی موقت و ذخیره مصالح (+۳۰۰ چوب)',
-        outcomeText: 'کارگران به جنگل اعزام شدند و الوار اضافی جمع‌آوری شد.',
-        resourceDelta: { wood: 300 },
-      },
+      { id: 'repair', label: 'ترمیم فوری قنات (-۲۵۰ چوب و -۲۵۰ سنگ، +۹۵۰ غذا)', outcomeText: 'آب به مزارع بازگشت و انبار غله پر از گندم شد.', resourceDelta: { wood: -250, stone: -250, food: 950 } },
+      { id: 'ration', label: 'صرفه‌جویی و جمع‌آوری الوار (+۳۲۰ چوب)', outcomeText: 'کارگران الوار تازه‌ای به انبار آوردند.', resourceDelta: { wood: 320 } },
     ],
   },
   {
-    id: 'blacksmith_guild',
-    title: 'درخواست صنف آهنگران',
-    sender: 'استاد اسلحه‌خانه',
-    description:
-      'صنف آهنگران رگه‌ای غنی از سنگ آهن یافته‌اند اما برای استخراج آن به خوراک کارگران نیاز دارند.',
+    id: 'miners_guild', title: 'پیشنهاد صنف معدن‌کاران', sender: 'سرپرست معادن',
+    description: 'رگه غنی سنگ آهن در زاگرس پیدا شده است؛ می‌توانید خوراک کارگران را بدهید یا امتیاز استخراج را به طلا بفروشید.',
     options: [
-      {
-        id: 'fund',
-        label: 'تأمین خوراک معدن‌کاران (-۳۵۰ غذا، +۵۵۰ آهن)',
-        outcomeText: 'کوره‌های اسلحه‌سازی پر از شمش‌های آهن باکیفیت شدند.',
-        resourceDelta: { food: -350, iron: 550 },
-      },
-      {
-        id: 'decline',
-        label: 'فروش امتیاز معدن به تجار (+۱۰ طلا)',
-        outcomeText: 'تجار امتیاز موقت استخراج را با ۱۰ سکه طلا خریداری کردند.',
-        resourceDelta: { gold: 10 },
-      },
-    ],
-  },
-  {
-    id: 'border_refugees',
-    title: 'پناهجویان مرزهای غربی',
-    sender: 'فرمانده نگهبانان',
-    description:
-      'گروهی از صنعتگران و کشاورزان از مرزهای جنگ‌زده به پناه شاهنشاهی آمده‌اند.',
-    options: [
-      {
-        id: 'welcome',
-        label: 'پناه دادن و اسکان آن‌ها (-۲۰۰ غذا، +۳۸۰ چوب و +۳۸۰ سنگ)',
-        outcomeText: 'صنعتگران تازه‌وارد در بازسازی شهر و استخراج مصالح یاری رساندند.',
-        resourceDelta: { food: -200, wood: 380, stone: 380 },
-      },
-      {
-        id: 'toll',
-        label: 'دریافت باج ورود (+۸ طلا و +۲۰۰ غذا)',
-        outcomeText: 'مالیات ورود به خزانه و انبار غله واریز شد.',
-        resourceDelta: { gold: 8, food: 200 },
-      },
+      { id: 'fund', label: 'تأمین خوراک معدن‌کاران (-۳۵۰ غذا، +۵۸۰ آهن)', outcomeText: 'انبار منابع پر از شمش آهن ناب شد.', resourceDelta: { food: -350, iron: 580 } },
+      { id: 'decline', label: 'فروش امتیاز موقت به تجار (+۱۰ طلا)', outcomeText: 'تجار ۱۰ سکه طلا به خزانه واریز کردند.', resourceDelta: { gold: 10 } },
     ],
   },
 ];
 
-// ===== CAFE BAZAAR IAP GOLD PACKS =====
 export const GOLD_PACKS: GoldPack[] = [
+  { id: 'pack_50', sku: 'gold_50', title: 'کیسه ۵۰ سکه طلا', goldAmount: 50, priceToman: '۲۹,۰۰۰ تومان' },
+  { id: 'pack_180', sku: 'gold_180', title: 'صندوقچه ۱۸۰ سکه طلا', goldAmount: 180, priceToman: '۷۹,۰۰۰ تومان', bonusLabel: 'به‌صرفه' },
   {
-    id: 'pack_pouch',
-    sku: 'gold_pack_small',
-    title: 'کیسه دریک طلا',
-    goldAmount: 120,
-    priceToman: '۴۹,۰۰۰ تومان',
+    id: 'pack_royal_seal', sku: 'royal_seal_bundle', title: 'مهر سلطنتی (حذف تبلیغات + ۱۰۰ طلا)',
+    subtitle: 'حذف دائمی تبلیغات + ۱۰۰ طلا + ۱۰٪ افزایش ظرفیت انبارها',
+    goldAmount: 100, priceToman: '۹۹,۰۰۰ تومان', bonusLabel: 'پیشنهاد ویژه', grantsRoyalSeal: true,
+  },
+  { id: 'pack_500', sku: 'gold_500', title: 'خزانه ۵۰۰ سکه طلا', goldAmount: 500, priceToman: '۱۹۹,۰۰۰ تومان', bonusLabel: 'محبوب' },
+  { id: 'pack_1500', sku: 'gold_1500', title: 'گنجینه ۱,۵۰۰ سکه طلا', goldAmount: 1500, priceToman: '۴۹۰,۰۰۰ تومان', bonusLabel: 'بهترین ارزش' },
+];
+
+// ===== GUIDED ROYAL KNIGHT TUTORIAL (7 Crisp Steps — No Armory / No Wall Traps) =====
+export const TUTORIAL_STEPS: TutorialStepDefinition[] = [
+  {
+    id: 'tut_welcome', order: 1, title: 'درود فرمانروا! به امپراتوری پارس خوش آمدید',
+    knightMessage:
+      'من شوالیه راهنمای سلطنتی شما هستم. می‌توانید با اسکرول یا پینچ دو انگشتی به هر نقطه از نقشه زوم کنید و با درگ آزادانه در کل قلعه، مزارع غرب و معادن شرق بچرخید. روی هر ساختمان کلیک کنید تا وارد فضای داخلی آن شوید!',
+    actionHint: 'دکمه «دریافت پاداش» را بزنید تا هدیه آغاز سلطنت را بگیرید.',
+    reward: { food: 300, wood: 300, stone: 250, gold: 12 },
+    checkType: 'acknowledge',
   },
   {
-    id: 'pack_chest',
-    sku: 'gold_pack_medium',
-    title: 'صندوق خزانه هخامنشی',
-    goldAmount: 420,
-    priceToman: '۱۳۹,۰۰۰ تومان',
-    bonusLabel: '+۲۰٪ هدیه',
+    id: 'tut_citadel', order: 2, title: 'گام اول: ارتقای ارگ مرکزی (پیش‌نیازهای متنوع)',
+    knightMessage:
+      'ارگ مرکزی تا سطح ۴۰ پیش می‌رود و هر سطح آن چالش و پیش‌نیاز متفاوتی دارد (برای سطح ۴۰ باید تمام بناها حداکثر شوند). هم‌اکنون ۱ کارگر دارید و می‌توانید کارگر دوم را با طلا آزاد کنید. حالا ارگ مرکزی را به سطح ۲ ارتقا دهید!',
+    actionHint: 'روی «ارگ مرکزی» کلیک کرده و ارتقا به سطح ۲ را شروع کنید.',
+    reward: { wood: 380, stone: 380, iron: 220, gold: 12 },
+    checkType: 'upgrade_citadel',
   },
   {
-    id: 'pack_treasury',
-    sku: 'gold_pack_royal',
-    title: 'گنجینه شاهنشاه تیسفون',
-    goldAmount: 1250,
-    priceToman: '۳۴۹,۰۰۰ تومان',
-    bonusLabel: 'محبوب‌ترین',
+    id: 'tut_farm', order: 3, title: 'گام دوم: گسترش مزارع و سقف جمعیت ارتش',
+    knightMessage:
+      'آفرین! مزارع، دامداری و شکارگاه بیرون قلعه علاوه بر تولید غذا، سقف جمعیت کل ارتش شما را تعیین می‌کنند. روی یکی از مزارع یا شکارگاه غرب قلعه کلیک کنید و آن را به سطح ۲ ارتقا دهید.',
+    actionHint: 'یکی از ۴ بنای غذایی بیرون قلعه را به سطح ۲ ارتقا دهید.',
+    reward: { food: 400, wood: 320, iron: 180, gold: 10 },
+    checkType: 'upgrade_food_slot',
   },
+  {
+    id: 'tut_academy', order: 4, title: 'گام سوم: دانش‌سرا (تحقیقات نظامی و اقتصادی)',
+    knightMessage:
+      'در «دانش‌سرا» دو بخش مجزا دارید: بخش نظامی (بازگشایی و ارتقای مجزای پیاده، کماندار، سواره و محاصره) و بخش اقتصادی (افزایش تولید مجزای غذا، سنگ، آهن، چوب و انبار). وارد دانش‌سرا شوید و یک پژوهش شروع کنید!',
+    actionHint: 'روی ساختمان دانش‌سرا کلیک کرده و یک تحقیق نظامی یا اقتصادی آغاز کنید.',
+    reward: { food: 350, wood: 350, iron: 280, gold: 12 },
+    checkType: 'start_research',
+  },
+  {
+    id: 'tut_barracks', order: 5, title: 'گام چهارم: آموزش ارتش و تضاد تاکتیکی +۴۰٪',
+    knightMessage:
+      'هر زمان پادگانی بیکار باشد علامت آماده آموزش بالای آن می‌بینید. سربازان مستقیماً با منابع اصلی آموزش می‌بینند! به یاد داشته باشید: سواره‌نظام > کماندار > پیاده‌نظام > سواره‌نظام (+۴۰٪ برتری). حالا در یکی از پادگان‌ها سرباز آموزش دهید!',
+    actionHint: 'وارد یکی از پادگان‌ها شوید و چند سرباز در صف آموزش بگذارید.',
+    reward: { food: 500, iron: 320, gold: 14 },
+    checkType: 'train_troop',
+  },
+  {
+    id: 'tut_court', order: 6, title: 'گام پنجم: دیوان‌خانه و ۸۰ سردار تخصصی',
+    knightMessage:
+      'روی ساختمان باشکوه «دیوان‌خانه» کلیک کنید تا شیوه حکمرانی (دادگر یا سخت‌گیر) را انتخاب کنید و از تالار ۸۰ سردار هم‌تراز، سرداران متخصص پیاده، کماندار، سواره یا محاصره را برای حمله و دفاع منصوب کنید!',
+    actionHint: 'وارد دیوان‌خانه شوید و شیوه حکمرانی این عصر را تأیید کنید.',
+    reward: { food: 450, stone: 450, gold: 16 },
+    checkType: 'choose_governance',
+  },
+  {
+    id: 'tut_campaign', order: 7, title: 'گام پایانی: ۴۰ چالش تاریخی و غارتگران پرغنیمت',
+    knightMessage:
+      'اکنون آماده فتح ۴۰ چالش تاریخی (۱۰ نبرد در هر عصر) و مقابله با غارتگران آنلاین هستید! پیروزی در دفاع از شهر غنیمت فراوانی از منابع و طلا به شما می‌دهد. وارد بخش «نبردها» شوید و نخستین چالش تاریخی را آغاز کنید!',
+    actionHint: 'از نوار پایین وارد «نبردها» شوید و چالش اول را اجرا کنید.',
+    reward: { food: 700, wood: 600, stone: 600, iron: 500, gold: 30 },
+    checkType: 'play_campaign',
+  },
+];
+
+export const ERA_ONBOARDING_GUIDES: Record<2 | 3 | 4, EraOnboardingGuide> = {
+  2: {
+    era: 2, title: 'خوش‌آمدید به عصر هخامنشی! (ارگ سطح ۱۱)',
+    knightMessage: 'تبریک فرمانروا! معماری ارگ، دیوارها و نقشه به عصر طلایی کوروش و داریوش متحول شد:',
+    highlights: [
+      'ضرابخانه طلا در شرق دشت آزاد شد.',
+      'نیروهای تراز ۲ (گارد جاویدان، کماندار پارسی، گردونه‌ران، برج محاصره) در دانش‌سرا باز شدند.',
+      '۲۰ سردار تخصصی و هم‌تراز عصر هخامنشی در دیوان‌خانه آزاد شدند.',
+      '۱۰ چالش تاریخی جدید (لیدیه، بابل، مصر و یونان) در بخش نبردها باز شدند.',
+    ],
+  },
+  3: {
+    era: 3, title: 'خوش‌آمدید به عصر اشکانی! (ارگ سطح ۲۱)',
+    knightMessage: 'دژهای ایوان‌دار اشکانی برافراشته شدند! اکنون آماده مقابله با لژیون‌های روم هستید:',
+    highlights: [
+      'نیروهای تراز ۳ (شمشیرزن، کماندار سوارکار اشکانی و منجنیق آتشین) در دانش‌سرا باز شدند.',
+      '۲۰ سردار تخصصی عصر اشکانی از جمله سورنا و پاکور اضافه شدند.',
+      '۱۰ چالش تاریخی عصر ۳ در برابر سلوکیان و لژیون‌های روم فعال شدند.',
+    ],
+  },
+  4: {
+    era: 4, title: 'خوش‌آمدید به اوج تاریخ: عصر ساسانی! (ارگ سطح ۳۱)',
+    knightMessage: 'گنبد فیروزه‌ای تیسفون بر فراز امپراتوری شما می‌درخشد:',
+    highlights: [
+      'نیروهای نهایی تراز ۴: اسواران زره‌پوش ساسانی و فیل جنگی ساسانی آزاد شدند.',
+      '۲۰ سردار افسانه‌ای ساسانی (بهرام چوبین، رستم فرخزاد، شهربراز و...) آماده خدمتند.',
+      '۱۰ چالش نهایی در برابر بیزانس و هپتالیان + امکان تاج‌گذاری مجدد (Prestige) پس از سطح ۴۰.',
+    ],
+  },
+};
+
+const LEADERBOARD_NAMES = [
+  'آرش کمانگیر', 'کیخسرو پارسی', 'شاپور تیسفون', 'آریوبرزن دلیر', 'سورنا حران',
+  'داریوش بزرگ', 'رستم زابل', 'بهرام چوبین', 'آرتمیس دریا', 'مهرداد پارت',
+  'کورش پاسارگاد', 'خسرو انوشیروان', 'یوتاب زاگرس', 'فرهاد اشکانی', 'بزرگمهر حکیم',
+  'کاوه آهنگر', 'فریدون شاه', 'تهمینه سمنگان', 'سیاوش پاک', 'گودرز پهلوان',
+  'گیو جنگجو', 'بیژن دلیر', 'پاکور شاهزاده', 'آتوسا شهبانو', 'پوراندخت ایران',
+  'شهربراز فاتح', 'مگابیز پارسی', 'بگابوخش ماد', 'هووخشتره کبیر', 'دیاکو زاگرس',
+  'سپیتامن سغدی', 'تیرداد ارمنی', 'بلاش دژساز', 'هرمزان شوشتر', 'برزویه طبیب',
+  'آرشام معمار', 'فرورتیش ماد', 'مردونیه سردار', 'گئوبروو بابل', 'داتیس کماندار',
+  'اسپهبد سورن', 'شاهین غربی', 'مهرنرسه وزیر', 'خشایار کبیر', 'اردشیر بابکان',
+  'نرسی ساسانی', 'یزدگرد پارس', 'قباد یکم', 'فریبرز پهلوان', 'اشکان جوان',
+];
+
+export const NATIONAL_LEADERBOARD_BASE: LeaderboardEntry[] = LEADERBOARD_NAMES.map((name, i) => {
+  const rank = i + 1;
+  const power = Math.round(185000 * Math.pow(0.885, i) + 320);
+  const citadelLevel = Math.max(2, Math.min(40, Math.round(40 - i * 0.78)));
+  const era = getEraForCitadelLevel(citadelLevel);
+  const prestige = i < 4 ? 2 : i < 12 ? 1 : 0;
+  return { rank, name, era, citadelLevel, prestige, power };
+});
+
+export const WEEKLY_LEADERBOARD_PRIZES = [
+  { rangeLabel: 'رتبه ۱ تا ۳ کشور', gold: 250, minRank: 1, maxRank: 3 },
+  { rangeLabel: 'رتبه ۴ تا ۱۰ کشور', gold: 120, minRank: 4, maxRank: 10 },
+  { rangeLabel: 'رتبه ۱۱ تا ۲۵ کشور', gold: 60, minRank: 11, maxRank: 25 },
+  { rangeLabel: 'رتبه ۲۶ تا ۵۰ کشور', gold: 25, minRank: 26, maxRank: 50 },
 ];
 
 export function getBuildingUpgradeCost(
@@ -1728,8 +1025,26 @@ export function getResearchTimeSec(
   return Math.max(5, Math.round(raw / speedMult));
 }
 
+const ERA_EVOLVING_BUILDINGS = new Set<BuildingId>([
+  'citadel',
+  'wall',
+  'court',
+  'academy',
+  'market',
+  'granary',
+  'warehouse',
+  'infirmary',
+  'infantry_barracks',
+  'archery_range',
+  'stables',
+  'siege_workshop',
+]);
+
 export function getBuildingArtwork(buildingId: BuildingId, era: EraId): string {
   if (buildingId === 'citadel') return ERAS[era].citadelImage;
   if (buildingId === 'wall') return ERAS[era].wallImage;
+  if (ERA_EVOLVING_BUILDINGS.has(buildingId)) {
+    return `./assets/buildings/${buildingId}_era${era}.png`;
+  }
   return BUILDINGS[buildingId].image;
 }
