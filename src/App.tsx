@@ -13,6 +13,7 @@ import {
   Flag,
   Hammer,
   HeartPulse,
+  LayoutGrid,
   Lock,
   Moon,
   Scale,
@@ -142,6 +143,7 @@ export default function App() {
   const [showRaidModal, setShowRaidModal] = useState(false);
   const [showBuilderModal, setShowBuilderModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showDockMenu, setShowDockMenu] = useState(false);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => getInitialGraphicsQuality());
   const [showTutorialOverlay, setShowTutorialOverlay] = useState<boolean>(true);
   const [busyPayment, setBusyPayment] = useState(false);
@@ -489,8 +491,8 @@ export default function App() {
     soundEngine.playSfx('ui_click');
     showToast(
       quality === 'eco'
-        ? 'حالت گرافیک اقتصادی فعال شد (pixelRatio=1، بدون سایه داینامیک — حداکثر روانی در اندروید).'
-        : 'حالت گرافیک بالا فعال شد (سایه‌های 1024px و بازتاب محیطی فعال).',
+        ? 'حالت گرافیک اقتصادی فعال شد (تصویر شفاف Pixel Ratio 1.35 + Antialias، بدون سایه داینامیک — حداکثر روانی).'
+        : 'حالت گرافیک بالا فعال شد (تصویر شفاف Pixel Ratio 1.75 + سایه‌های 1024px و بازتاب محیطی).',
       'success'
     );
   };
@@ -587,28 +589,36 @@ export default function App() {
 
   return (
     <div className="w-screen h-[100dvh] bg-[#070A10] text-ivory flex flex-col overflow-hidden select-none">
-      {/* ===== LANDSCAPE 16:9 TOP COMMAND BAR ===== */}
-      <header className="z-30 shrink-0 bg-obsidian-950/95 backdrop-blur-md border-b border-gold-500/35 px-2.5 py-1.5 flex items-center justify-between gap-2 overflow-x-auto">
-        <button type="button" onClick={() => setActiveScreen('court')} className="flex items-center gap-2 shrink-0 text-right hover:brightness-110">
-          <img src={era.kingImage} alt={era.kingName} className="w-9 h-9 rounded-xl object-cover border-2 border-gold-400 shadow-gold-sm shrink-0" />
-          <div>
-            <div className="text-xs font-black text-gold-300 leading-tight flex items-center gap-1">
-              <span>{era.name}</span>
+      {/* ===== COMPACT LANDSCAPE TOP COMMAND BAR (<=38px on Mobile Landscape!) ===== */}
+      <header className="hud-top-bar hud-safe-top z-30 shrink-0 bg-obsidian-950/88 backdrop-blur-md border-b border-gold-500/35 px-2 py-1 flex items-center justify-between gap-1.5 overflow-x-auto">
+        <button
+          type="button"
+          onClick={() => setActiveScreen('court')}
+          className="flex items-center gap-1.5 shrink-0 text-right hover:brightness-110"
+        >
+          <img
+            src={era.kingImage}
+            alt={era.kingName}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover border border-gold-400 shadow-gold-sm shrink-0"
+          />
+          <div className="leading-tight">
+            <div className="text-[10.5px] font-black text-gold-300 flex items-center gap-1 tabular-nums whitespace-nowrap">
+              <span>ارگ {state.buildings.citadel.toLocaleString('fa-IR')}/۴۰</span>
               {state.prestigeLevel > 0 && (
-                <span className="px-1 rounded bg-lapis-500/30 border border-lapis-400/50 text-[10px] text-lapis-400 flex items-center gap-0.5">
+                <span className="px-1 rounded bg-lapis-500/30 border border-lapis-400/50 text-[9px] text-lapis-400 flex items-center gap-0.5">
                   <Award className="w-2.5 h-2.5" />
                   {state.prestigeLevel.toLocaleString('fa-IR')}
                 </span>
               )}
             </div>
-            <div className="text-[10px] text-parchment tabular-nums">
-              ارگ {state.buildings.citadel.toLocaleString('fa-IR')} / ۴۰ · {era.kingName}
+            <div className="hud-hide-compact text-[9.5px] text-parchment whitespace-nowrap">
+              {era.name} · {era.kingName}
             </div>
           </div>
         </button>
 
-        {/* 5 Resources */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* 5 Essential Resources (Compact & Crisp) */}
+        <div className="flex items-center gap-1 shrink-0">
           {(['food', 'wood', 'stone', 'iron', 'gold'] as ResourceKey[]).map((key) => {
             const meta = RESOURCE_META[key];
             const val = state.resources[key];
@@ -619,15 +629,22 @@ export default function App() {
                 key={key}
                 type="button"
                 onClick={() => setActiveScreen('market')}
-                className={`rounded-lg px-2 py-1 border text-center tabular-nums min-w-[66px] ${
-                  key === 'gold' ? 'bg-gold-500/20 border-gold-400/60' : nearCap ? 'bg-amber-950/45 border-amber-500/45' : 'bg-obsidian-900/90 border-slate-800'
+                title={`${meta.name}: ${val.toLocaleString('fa-IR')} (+${rate.toLocaleString('fa-IR')}/ساعت)`}
+                className={`hud-res-pill rounded-lg px-2 py-0.5 border text-center tabular-nums min-w-[58px] ${
+                  key === 'gold'
+                    ? 'bg-gold-500/20 border-gold-400/60'
+                    : nearCap
+                      ? 'bg-amber-950/45 border-amber-500/45'
+                      : 'bg-obsidian-900/85 border-slate-800'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1 text-[10px]">
+                <div className="flex items-center justify-between gap-1 text-[9px] leading-none">
                   <span className="font-bold" style={{ color: meta.color }}>{meta.name}</span>
-                  <span className="text-[9px] text-parchment">+{key === 'gold' ? rate.toLocaleString('fa-IR') : formatPersianNumber(rate)}</span>
+                  <span className="hud-hide-compact text-[8.5px] text-parchment">
+                    +{key === 'gold' ? rate.toLocaleString('fa-IR') : formatPersianNumber(rate)}
+                  </span>
                 </div>
-                <div className="text-xs font-black text-ivory leading-tight">
+                <div className="text-[10.5px] font-black text-ivory leading-tight">
                   {key === 'gold' ? val.toLocaleString('fa-IR') : formatPersianNumber(val)}
                 </div>
               </button>
@@ -635,47 +652,47 @@ export default function App() {
           })}
         </div>
 
-        {/* Builders + Day/Night + Knight + Leaderboard */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Compact Builders + Circular Season/DayNight Icon + Knight + Settings + Audio */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setShowBuilderModal(true)}
-            className="rounded-lg bg-obsidian-900 border border-gold-500/35 px-2 py-1 flex items-center gap-1.5 hover:border-gold-400"
+            title="کارگران ساختمانی"
+            className="rounded-lg bg-obsidian-900/90 border border-gold-500/35 px-1.5 py-1 flex items-center gap-1 hover:border-gold-400 tabular-nums"
           >
-            <Hammer className="w-3.5 h-3.5 text-amber-400" />
-            <div className="text-right leading-tight tabular-nums">
-              <div className="text-[10px] font-extrabold text-ivory">
-                کارگر: {(state.builderCount - state.buildQueues.length).toLocaleString('fa-IR')}/{state.builderCount.toLocaleString('fa-IR')}
-              </div>
-              <div className="text-[9px] text-gold-300">{state.builderCount === 1 ? 'آزادسازی دوم' : '۲ کارگر فعال'}</div>
-            </div>
+            <Hammer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="text-[10px] font-black text-ivory leading-none">
+              {(state.builderCount - state.buildQueues.length).toLocaleString('fa-IR')}/{state.builderCount.toLocaleString('fa-IR')}
+            </span>
           </button>
 
+          {/* Compact Circular Season + Day/Night Indicator with Full Tooltip */}
           <button
             type="button"
             onClick={() => setActiveScreen('court')}
-            title={`فصل ${season.name} (باقی‌مانده حضور فعال: ${formatDuration(state.seasonRemainingSec)}) · روز ${formatDuration(dayNight.dayDurationSec)} / شب ${formatDuration(dayNight.nightDurationSec)}`}
-            className="rounded-lg bg-obsidian-900 border border-gold-500/30 px-2 py-1 flex items-center gap-1.5"
+            title={`فصل ${season.name} (باقی‌مانده حضور فعال: ${formatDuration(state.seasonRemainingSec)}) · ${dayNight.phase === 'day' ? 'روز' : 'شب'} (باقی‌مانده: ${formatDuration(dayNight.remainingSec)}) · نسبت فعلی: ${formatDuration(dayNight.dayDurationSec)} روز / ${formatDuration(dayNight.nightDurationSec)} شب`}
+            aria-label={`فصل ${season.name} - ${dayNight.phase === 'day' ? 'روز' : 'شب'}`}
+            style={{ borderColor: season.badgeColor }}
+            className="w-7 h-7 rounded-full bg-obsidian-900/90 border-2 flex items-center justify-center shrink-0 hover:brightness-115 shadow-sm"
           >
-            {dayNight.phase === 'day' ? <Sun className="w-4 h-4 text-amber-300 shrink-0" /> : <Moon className="w-4 h-4 text-sky-300 shrink-0" />}
-            <div className="text-right leading-tight tabular-nums">
-              <div className="text-[10px] font-extrabold" style={{ color: season.badgeColor }}>
-                {season.name} ({formatDuration(state.seasonRemainingSec)}) · {dayNight.phase === 'day' ? 'روز' : 'شب'}
-              </div>
-              <div className="text-[9px] text-parchment">{formatDuration(dayNight.remainingSec)}</div>
-            </div>
+            {dayNight.phase === 'day' ? (
+              <Sun className="w-3.5 h-3.5 text-amber-300" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-sky-300" />
+            )}
           </button>
 
           {!state.tutorialCompleted && (
             <button
               type="button"
               onClick={() => setShowTutorialOverlay(true)}
-              className={`rounded-lg px-2 py-1 border flex items-center gap-1.5 ${
+              title={tutReady ? 'جایزه آموزش آماده است!' : 'شوالیه راهنما'}
+              className={`rounded-lg px-1.5 py-0.5 border flex items-center gap-1 ${
                 tutReady ? 'bg-emerald-900/60 border-emerald-400 text-emerald-200 animate-pulse' : 'bg-obsidian-900 border-gold-400/50 text-gold-300'
               }`}
             >
-              <img src="./assets/knight/royal_knight.png" alt="راهنما" className="w-6 h-6 rounded-md object-cover border border-gold-400" />
-              <span className="text-[10px] font-black hidden sm:inline">{tutReady ? 'جایزه آموزش!' : 'راهنما'}</span>
+              <img src="./assets/knight/royal_knight.png" alt="راهنما" className="w-5 h-5 rounded object-cover border border-gold-400" />
+              <span className="hud-hide-compact text-[9.5px] font-black">{tutReady ? 'جایزه!' : 'راهنما'}</span>
             </button>
           )}
 
@@ -683,44 +700,32 @@ export default function App() {
             type="button"
             onClick={() => {
               soundEngine.playSfx('ui_click');
-              setActiveScreen('leaderboard');
-            }}
-            className="p-2 rounded-lg bg-obsidian-900 border border-gold-500/35 text-gold-300 hover:border-gold-300"
-            title="تالار افتخارات ۵۰ فرمانروای برتر"
-          >
-            <Trophy className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playSfx('ui_click');
               setShowSettingsModal(true);
             }}
-            className="p-2 rounded-lg bg-obsidian-900 border border-gold-500/35 text-gold-300 hover:border-gold-300"
+            className="w-7 h-7 rounded-lg bg-obsidian-900/90 border border-gold-500/35 text-gold-300 hover:border-gold-300 flex items-center justify-center shrink-0"
             title="تنظیمات بازی و کیفیت گرافیک"
             aria-label="تنظیمات بازی"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-3.5 h-3.5" />
           </button>
 
           <button
             type="button"
             onClick={() => soundEngine.toggleMute()}
-            className={`p-2 rounded-lg border transition-colors ${
+            className={`w-7 h-7 rounded-lg border transition-colors flex items-center justify-center shrink-0 ${
               audioMuted
-                ? 'bg-obsidian-900 border-slate-700 text-slate-400 hover:text-ivory'
+                ? 'bg-obsidian-900/90 border-slate-700 text-slate-400 hover:text-ivory'
                 : 'bg-gold-500/20 border-gold-400/60 text-gold-300 hover:border-gold-300'
             }`}
             title={audioMuted ? 'وصل صدای بازی و موسیقی عصر' : 'قطع صدای بازی'}
             aria-label={audioMuted ? 'وصل صدا' : 'قطع صدا'}
           >
-            {audioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            {audioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
         </div>
       </header>
 
-      {/* ===== MAIN FULL-BLEED FREE-PAN LIVING VILLAGE STAGE ===== */}
+      {/* ===== MAIN FULL-BLEED FREE-PAN LIVING VILLAGE STAGE (>85% viewport!) ===== */}
       <div className="relative flex-1 overflow-hidden">
         <CastleView
           state={state}
@@ -729,41 +734,42 @@ export default function App() {
           onInspectRaid={() => setShowRaidModal(true)}
         />
 
-        {/* FLOATING ACTIVE MAIN QUEST TRACKER (TOP-LEFT OF VILLAGE VIEW) */}
+        {/* COMPACT FLOATING ACTIVE MAIN QUEST TRACKER (TOP-LEFT, SAFE-AREA AWARE) */}
         {activeQuest.chapter && (
           <button
             type="button"
             onClick={() => {
               soundEngine.playSfx('ui_click');
+              setShowDockMenu(false);
               setActiveScreen('quests');
             }}
-            className={`absolute top-3 left-3 z-20 rounded-xl px-3 py-2 border backdrop-blur-md shadow-xl flex items-center gap-2.5 text-right max-w-[260px] transition-all hover:brightness-110 ${
+            className={`hud-quest-pill absolute z-20 rounded-xl px-2.5 py-1.5 border backdrop-blur-md shadow-lg flex items-center gap-2 text-right max-w-[235px] transition-all hover:brightness-110 ${
               activeQuest.allCompleted
-                ? 'bg-emerald-950/92 border-emerald-400 animate-pulse'
-                : 'bg-obsidian-950/86 border-gold-400/50'
+                ? 'bg-emerald-950/90 border-emerald-400 animate-pulse'
+                : 'bg-obsidian-950/76 border-gold-400/45'
             }`}
           >
             <div
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+              className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 border ${
                 activeQuest.allCompleted
                   ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
                   : 'bg-gold-500/20 border-gold-400/50 text-gold-300'
               }`}
             >
-              <ScrollText className="w-4 h-4" />
+              <ScrollText className="w-3.5 h-3.5" />
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold tabular-nums">
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="flex items-center justify-between gap-1.5 text-[9.5px] font-extrabold tabular-nums">
                 <span className={activeQuest.allCompleted ? 'text-emerald-300' : 'text-gold-300'}>
                   {activeQuest.allCompleted
-                    ? 'جایزه فصل آماده دریافت!'
-                    : `فصل ${activeQuest.chapter.chapter.toLocaleString('fa-IR')} از ۴۰`}
+                    ? 'جایزه آماده دریافت!'
+                    : `فصل ${activeQuest.chapter.chapter.toLocaleString('fa-IR')}/۴۰`}
                 </span>
                 <span className="text-parchment">
                   {doneObjectivesCount.toLocaleString('fa-IR')}/{activeQuest.objectives.length.toLocaleString('fa-IR')}
                 </span>
               </div>
-              <div className="text-[11px] font-black text-ivory truncate">{activeQuest.chapter.title}</div>
+              <div className="text-[10px] font-black text-ivory truncate">{activeQuest.chapter.title}</div>
             </div>
           </button>
         )}
@@ -794,41 +800,99 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* FLOATING LANDSCAPE BOTTOM-RIGHT QUICK DOCK (No Armory, No Wall Traps) */}
-        <nav className="absolute bottom-3 right-3 z-30 persian-panel rounded-2xl p-1.5 flex items-center gap-1">
-          {[
-            { id: null as InteriorScreen, label: 'دهکده', icon: Castle, badge: false },
-            { id: 'quests' as InteriorScreen, label: 'ماموریت‌ها', icon: ScrollText, badge: activeQuest.allCompleted },
-            { id: 'barracks' as InteriorScreen, label: 'ارتش', icon: Swords, badge: false },
-            { id: 'academy' as InteriorScreen, label: 'دانش‌سرا', icon: BookOpen, badge: false },
-            { id: 'court' as InteriorScreen, label: 'دیوان‌خانه', icon: Crown, badge: false },
-            { id: 'market' as InteriorScreen, label: 'بازار', icon: Scale, badge: false },
-            { id: 'infirmary' as InteriorScreen, label: 'طبیب‌خانه', icon: HeartPulse, badge: false },
-            { id: 'campaign' as InteriorScreen, label: '۴۰ چالش', icon: Flag, badge: false },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeScreen === item.id;
-            return (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => {
-                  soundEngine.playSfx('ui_click');
-                  setActiveScreen(item.id);
-                }}
-                className={`relative px-2.5 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors min-w-[54px] ${
-                  active ? 'bg-gradient-to-b from-gold-500/30 to-gold-700/20 text-gold-300 border border-gold-400/60' : 'text-parchment hover:text-ivory hover:bg-obsidian-900/70'
-                }`}
+        {/* SLIM FLOATING BOTTOM-RIGHT DOCK WITH COLLAPSIBLE «منو» DRAWER */}
+        <div className="hud-bottom-dock absolute z-30 flex flex-col items-end gap-1.5">
+          <AnimatePresence>
+            {showDockMenu && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                className="bg-obsidian-950/90 backdrop-blur-md border border-gold-400/50 rounded-2xl p-1.5 shadow-2xl grid grid-cols-3 gap-1"
               >
-                {item.badge && (
-                  <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping" />
-                )}
-                <Icon className="w-4 h-4" />
-                <span className="text-[9.5px] font-extrabold leading-none whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                {[
+                  { id: 'academy' as InteriorScreen, label: 'دانش‌سرا', icon: BookOpen },
+                  { id: 'court' as InteriorScreen, label: 'دیوان‌خانه', icon: Crown },
+                  { id: 'market' as InteriorScreen, label: 'بازار', icon: Scale },
+                  { id: 'infirmary' as InteriorScreen, label: 'طبیب‌خانه', icon: HeartPulse },
+                  { id: 'leaderboard' as InteriorScreen, label: 'رتبه‌بندی', icon: Trophy },
+                  { id: null as InteriorScreen, label: 'دهکده', icon: Castle },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const active = activeScreen === item.id;
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playSfx('ui_click');
+                        setShowDockMenu(false);
+                        setActiveScreen(item.id);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors text-[10px] font-extrabold whitespace-nowrap ${
+                        active
+                          ? 'bg-gold-500/25 text-gold-300 border border-gold-400/60'
+                          : 'bg-obsidian-900/80 text-parchment hover:text-ivory hover:bg-obsidian-800'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <nav className="bg-obsidian-950/76 backdrop-blur-md border border-gold-500/35 rounded-xl p-1 flex items-center gap-1 shadow-xl">
+            {[
+              { id: 'quests' as InteriorScreen, label: 'ماموریت', icon: ScrollText, badge: activeQuest.allCompleted },
+              { id: 'barracks' as InteriorScreen, label: 'ارتش', icon: Swords, badge: false },
+              { id: 'campaign' as InteriorScreen, label: '۴۰ چالش', icon: Flag, badge: false },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeScreen === item.id;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSfx('ui_click');
+                    setShowDockMenu(false);
+                    setActiveScreen(item.id);
+                  }}
+                  className={`hud-dock-btn relative px-2.5 py-1 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors min-w-[50px] ${
+                    active
+                      ? 'bg-gradient-to-b from-gold-500/30 to-gold-700/20 text-gold-300 border border-gold-400/60'
+                      : 'text-parchment hover:text-ivory hover:bg-obsidian-900/70'
+                  }`}
+                >
+                  {item.badge && (
+                    <span className="absolute top-0.5 right-1 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-ping" />
+                  )}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="text-[9.5px] font-extrabold leading-none whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSfx('ui_click');
+                setShowDockMenu((prev) => !prev);
+              }}
+              className={`hud-dock-btn px-2.5 py-1 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors min-w-[50px] border ${
+                showDockMenu
+                  ? 'bg-gold-500/30 text-gold-200 border-gold-400/70'
+                  : 'bg-obsidian-900/75 text-gold-300 border-gold-500/30 hover:bg-obsidian-800'
+              }`}
+            >
+              {showDockMenu ? <X className="w-3.5 h-3.5 shrink-0" /> : <LayoutGrid className="w-3.5 h-3.5 shrink-0" />}
+              <span className="text-[9.5px] font-extrabold leading-none whitespace-nowrap">منو</span>
+            </button>
+          </nav>
+        </div>
 
         {/* DEDICATED BUILDING INTERIOR MODAL */}
         <AnimatePresence>
@@ -1089,7 +1153,7 @@ export default function App() {
                     {graphicsQuality === 'eco' && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
                   </div>
                   <p className="text-[10px] mt-1 leading-relaxed opacity-85">
-                    قفل Pixel Ratio روی ۱ و خاموش کردن سایه‌های داینامیک برای اجرای کاملاً روان بدون لگ و مصرف باتری کمتر در اندروید.
+                    تصویر شفاف (`Pixel Ratio 1.35` + `Antialias`) بدون سایه‌های داینامیک برای اجرای کاملاً روان و بدون لگ در اندروید.
                   </p>
                 </button>
                 <button
@@ -1106,7 +1170,7 @@ export default function App() {
                     {graphicsQuality === 'high' && <CheckCircle2 className="w-4 h-4 text-gold-300" />}
                   </div>
                   <p className="text-[10px] mt-1 leading-relaxed opacity-85">
-                    Pixel Ratio تا ۱.۵، سایه‌های سبک `1024px` (PCF)، بازتاب محیطی گنبدها و نور مشعل‌های شبانه.
+                    حداکثر شفافیت (`Pixel Ratio 1.75` + `Antialias`) همراه با سایه‌های سبک `1024px`، بازتاب محیطی و نور مشعل‌ها.
                   </p>
                 </button>
               </div>

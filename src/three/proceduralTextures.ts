@@ -61,10 +61,11 @@ function wrapTex(
   t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(rx, ry);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  // Low anisotropy (2) keeps mobile WebView fill-rate fast while avoiding blurry grazing angles
-  t.anisotropy = 2;
+  // Smooth crisp mipmapped filtering (anisotropy = 4) for sharp ground & buildings without pixelation
+  t.anisotropy = 4;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   t.needsUpdate = true;
   return t;
 }
